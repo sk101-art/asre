@@ -1,0 +1,7 @@
+-r requirements.txt
+
+# Phase 2 runtime. Kept separate so Phase 1-only laptops and CI jobs do not
+# download the embedding stack unnecessarily.
+chromadb>=1.0,<2.0
+sentence-transformers>=3.0,<6.0
+fastmcp>=2.0,<4.0
