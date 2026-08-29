@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from phase2.memory import IncidentMemory
+from phase2.pipeline import process_dataset
 
 DEFAULT_DATASET = Path("frontend_data/unified_master_dataset.json")
 _memory: IncidentMemory | None = None
@@ -22,8 +23,8 @@ def get_memory() -> IncidentMemory:
 def index_unified_dataset(dataset_path: str | Path = DEFAULT_DATASET) -> dict[str, Any]:
     path = Path(dataset_path)
     raw = json.loads(path.read_text(encoding="utf-8"))
-    report = get_memory().index_dataset(raw)
-    return report.__dict__
+    report, _ = process_dataset(raw, get_memory())
+    return report.model_dump(mode="json")
 
 
 def query_similar_incident(

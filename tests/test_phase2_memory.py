@@ -24,7 +24,8 @@ class MemoryTests(unittest.TestCase):
         report = memory.index_dataset(raw)
         self.assertEqual(report.received, 1)
         self.assertEqual(report.indexed, 0)
-        self.assertEqual(report.rejected, 1)
+        self.assertEqual(report.skipped, 1)
+        self.assertEqual(report.quarantined, 0)
 
     def test_exact_match_is_service_scoped_and_returns_similarity_one(self):
         memory = IncidentMemory(collection=FakeCollection(), embedder=FakeEmbedder())

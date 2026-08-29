@@ -52,7 +52,14 @@ class FakeCollection:
         }
 
 
-def sample_dataset(incident_id="auth-service_1"):
+def sample_dataset(
+    incident_id="auth-service_1",
+    target_service="auth-service",
+    severity="HIGH",
+    priority_score=65.5,
+    template="Token secret missing",
+    level="ERROR",
+):
     return {
         "generated_at": "2026-08-15T10:00:00Z",
         "system_context": {},
@@ -61,18 +68,18 @@ def sample_dataset(incident_id="auth-service_1"):
             {
                 "incident_event": {
                     "incident_id": incident_id,
-                    "target_service": "auth-service",
-                    "priority_score": 65.5,
-                    "severity": "HIGH",
+                    "target_service": target_service,
+                    "priority_score": priority_score,
+                    "severity": severity,
                     "occurrence_count": 5,
                 },
                 "telemetry_evidence": {
-                    "log_cluster_template": "Token secret missing",
+                    "log_cluster_template": template,
                     "log_samples": [
                         {
                             "timestamp": "2026-08-15T10:00:00Z",
-                            "level": "ERROR",
-                            "content": "Token secret missing",
+                            "level": level,
+                            "content": template,
                             "trace_id": "trace-1",
                         }
                     ],

@@ -3,8 +3,12 @@ import unittest
 from pathlib import Path
 
 from llm_prompt_generator import build_prompt_payload
+from phase2.memory import IncidentMemory
 from phase2.models import Phase1Dataset
 from phase2.normalization import incident_fingerprint, normalize_template
+from phase2.pipeline import process_dataset
+from phase2.models import Phase2BatchOutput
+from tests.phase2_test_support import FakeCollection, FakeEmbedder, sample_dataset
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "unified_master_dataset_sample.json"
@@ -56,3 +60,18 @@ class ContractTests(unittest.TestCase):
         b = incident_fingerprint("auth-service", "timeout 0xdef")
         self.assertEqual(a, b)
         self.assertEqual(normalize_template(" A\n B "), "a b")
+
+    def test_phase3_prompt_consumes_phase2_history_not_phase1_directly(self):
+        memory = IncidentMemory(collection=FakeCollection(), embedder=FakeEmbedder())
+        process_dataset(sample_dataset("auth-service_1"), memory)
+        report, results = process_dataset(sample_dataset("auth-service_2"), memory)
+        batch = Phase2BatchOutput(
+            source_generated_at=report.dataset_generated_at,
+            index_report=report,
+            incidents=results,
+        )
+        payload = build_prompt_payload(batch.model_dump(mode="json"))
+        self.assertEqual(payload["source"]["phase"], "phase2")
+        history = payload["phase2_context"]["historical_memory_evidence"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["incident_id"], "auth-service_1")

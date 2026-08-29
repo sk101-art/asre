@@ -2,27 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import hashlib
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .models import Phase1Dataset, Phase1Incident, Phase2Match
+from .models import IndexReport, Phase1Dataset, Phase1Incident, Phase2Match
 from .normalization import incident_fingerprint, normalize_template
 
 
 class Embedder(Protocol):
     def encode(self, sentences: Any, **kwargs: Any) -> Any: ...
-
-
-@dataclass(frozen=True)
-class IndexReport:
-    received: int
-    indexed: int
-    rejected: int
-    dataset_generated_at: str
 
 
 class IncidentMemory:
@@ -40,7 +31,7 @@ class IncidentMemory:
             persist_dir or os.getenv("PHASE2_CHROMA_DIR", "chroma_memory_db")
         )
         self.collection_name = collection_name or os.getenv(
-            "PHASE2_COLLECTION", "sre_incident_memory_v2"
+            "PHASE2_COLLECTION", "sre_incident_memory_v3"
         )
         self._collection = collection
         self._embedder = embedder
@@ -54,7 +45,14 @@ class IncidentMemory:
             client = chromadb.PersistentClient(path=str(self.persist_dir))
             self._collection = client.get_or_create_collection(
                 name=self.collection_name,
-                metadata={"hnsw:space": "cosine", "schema_version": "2"},
+                metadata={
+                    "hnsw:space": "cosine",
+                    "schema_version": "3",
+                    "embedding_model": os.getenv(
+                        "PHASE2_EMBED_MODEL",
+                        "sentence-transformers/all-MiniLM-L6-v2",
+                    ),
+                },
             )
         return self._collection
 
@@ -73,7 +71,10 @@ class IncidentMemory:
         vectors = self.embedder.encode(
             texts, normalize_embeddings=True, show_progress_bar=False
         )
-        return [vector.tolist() if hasattr(vector, "tolist") else list(vector) for vector in vectors]
+        return [
+            vector.tolist() if hasattr(vector, "tolist") else list(vector)
+            for vector in vectors
+        ]
 
     @staticmethod
     def _trace_ids(incident: Phase1Incident) -> list[str]:
@@ -90,6 +91,21 @@ class IncidentMemory:
         event = incident.incident_event
         evidence = incident.telemetry_evidence
         topology = incident.infrastructure_topology
+        health = incident.service_health_status
+        metrics = evidence.metrics_snapshot
+        cpu_values = [
+            float(item.get("cpu_percent", 0.0))
+            for item in metrics
+            if item.get("cpu_percent") is not None
+        ]
+        memory_values = [
+            float(item.get("memory_usage_percent", 0.0))
+            for item in metrics
+            if item.get("memory_usage_percent") is not None
+        ]
+        chaos = str(
+            incident.injected_chaos_context.get("active_infrastructure_mutations", "")
+        ).strip()
         return "\n".join(
             part
             for part in (
@@ -99,18 +115,41 @@ class IncidentMemory:
                 f"role: {topology.get('role', '')}",
                 "dependencies: "
                 + ", ".join(topology.get("downstream_dependencies", [])),
+                f"docker_status: {health.get('docker_status', '')}",
+                f"health_check: {health.get('health_check', '')}",
+                "dependency_states: "
+                + json.dumps(health.get("dependency_states", {}), sort_keys=True),
+                f"average_cpu_percent: {sum(cpu_values) / len(cpu_values):.3f}"
+                if cpu_values
+                else "",
+                f"average_memory_percent: {sum(memory_values) / len(memory_values):.3f}"
+                if memory_values
+                else "",
+                f"correlated_chaos: {chaos}" if chaos else "",
             )
             if part.split(":", 1)[-1].strip()
         )
 
-    def index_dataset(self, raw_dataset: dict[str, Any] | Phase1Dataset) -> IndexReport:
+    def index_dataset(
+        self,
+        raw_dataset: dict[str, Any] | Phase1Dataset,
+        *,
+        eligible_incident_ids: set[str] | None = None,
+        quarantined_incident_ids: set[str] | None = None,
+    ) -> IndexReport:
         dataset = (
             raw_dataset
             if isinstance(raw_dataset, Phase1Dataset)
             else Phase1Dataset.model_validate(raw_dataset)
         )
         if not dataset.incidents:
-            return IndexReport(0, 0, 0, dataset.generated_at)
+            return IndexReport(
+                received=0,
+                indexed=0,
+                skipped=0,
+                quarantined=0,
+                dataset_generated_at=dataset.generated_at,
+            )
 
         ids: list[str] = []
         documents: list[str] = []
@@ -121,7 +160,14 @@ class IncidentMemory:
         for incident in dataset.incidents:
             event = incident.incident_event
             template = incident.telemetry_evidence.log_cluster_template
-            if not template.strip() or not event.target_service.strip():
+            if (
+                not template.strip()
+                or not event.target_service.strip()
+                or (
+                    eligible_incident_ids is not None
+                    and event.incident_id not in eligible_incident_ids
+                )
+            ):
                 continue
             fingerprint = incident_fingerprint(event.target_service, template)
             trace_ids = self._trace_ids(incident)
@@ -148,21 +194,28 @@ class IncidentMemory:
                 }
             )
 
-        self.collection.upsert(
-            ids=ids,
-            embeddings=self._embed(documents),
-            documents=documents,
-            metadatas=metadatas,
-        )
+        if ids:
+            self.collection.upsert(
+                ids=ids,
+                embeddings=self._embed(documents),
+                documents=documents,
+                metadatas=metadatas,
+            )
+        quarantined = len(quarantined_incident_ids or set())
         return IndexReport(
             received=len(dataset.incidents),
             indexed=len(accepted),
-            rejected=len(dataset.incidents) - len(accepted),
+            skipped=max(len(dataset.incidents) - len(accepted) - quarantined, 0),
+            quarantined=quarantined,
             dataset_generated_at=dataset.generated_at,
         )
 
     @staticmethod
-    def _as_matches(results: dict[str, Any], match_type: str) -> list[Phase2Match]:
+    def _as_matches(
+        results: dict[str, Any],
+        match_type: str,
+        query_target_service: str | None = None,
+    ) -> list[Phase2Match]:
         ids = (results.get("ids") or [[]])[0]
         documents = (results.get("documents") or [[]])[0]
         metadatas = (results.get("metadatas") or [[]])[0]
@@ -177,6 +230,12 @@ class IncidentMemory:
                     incident_id=str(metadata["incident_id"]),
                     fingerprint=str(metadata.get("fingerprint", record_id)),
                     match_type=match_type,  # type: ignore[arg-type]
+                    retrieval_scope=(
+                        "same_service"
+                        if query_target_service is None
+                        or str(metadata["target_service"]) == query_target_service
+                        else "cross_service"
+                    ),
                     target_service=str(metadata["target_service"]),
                     severity=str(metadata["severity"]),
                     log_cluster_template=str(
@@ -203,13 +262,14 @@ class IncidentMemory:
             "metadatas": [result.get("metadatas", [])],
             "distances": [[0.0] * len(result["ids"])],
         }
-        return self._as_matches(shaped, "exact")
+        return self._as_matches(shaped, "exact", target_service)
 
     def search(
         self,
         log_template: str,
         *,
         target_service: str | None = None,
+        query_target_service: str | None = None,
         top_k: int = 5,
         min_similarity: float = 0.65,
     ) -> list[Phase2Match]:
@@ -239,6 +299,8 @@ class IncidentMemory:
         results = self.collection.query(**kwargs)
         return [
             match
-            for match in self._as_matches(results, "semantic")
+            for match in self._as_matches(
+                results, "semantic", query_target_service or target_service
+            )
             if match.similarity >= min_similarity
         ]

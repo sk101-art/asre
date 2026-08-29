@@ -25,6 +25,12 @@ jobs:
         run: >-
           python -m compileall -q phase2 phase2_vector_memory.py
           llm_prompt_generator.py fastmcp_server.py
+      - name: Reject uncommitted Phase 2 contract drift
+        run: |
+          python -m phase2.schema --output-dir /tmp/phase2-contracts
+          diff -u contracts/phase2_input_v1.schema.json /tmp/phase2-contracts/phase2_input_v1.schema.json
+          diff -u contracts/phase2_result_v1.schema.json /tmp/phase2-contracts/phase2_result_v1.schema.json
+          diff -u contracts/phase2_batch_output_v1.schema.json /tmp/phase2-contracts/phase2_batch_output_v1.schema.json
 
   phase2-runtime:
     runs-on: ubuntu-latest
