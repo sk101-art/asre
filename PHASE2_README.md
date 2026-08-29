@@ -52,6 +52,7 @@ a separate collection and must still pass the Phase 4 shadow sandbox.
 - A newly indexed incident never appears as its own history.
 - MCP returns structured objects and exposes no write/remediation tool.
 - Phase 1 and Phase 2 tests pass in CI for PRs targeting `phase2`.
+- ChromaDB 1.5.9 persists and reopens exact/semantic memory in a clean CI job.
 
 Phase 1 to Phase 2 automatic delivery is intentionally the next gate. It should
 be added only after this contract is merged, using the same typed dataset and
