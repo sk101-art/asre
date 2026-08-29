@@ -37,7 +37,7 @@ jobs:
       - name: Install Phase 2 service dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pydantic==2.13.5 chromadb==1.5.9 fastmcp==3.4.7
+          pip install pytest==8.2.1 pydantic==2.13.5 chromadb==1.5.9 fastmcp==3.4.7
           pip check
       - name: Verify real Chroma persistence and FastMCP import
         run: |
