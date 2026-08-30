@@ -217,7 +217,7 @@
       "type": "object"
     },
     "Phase2Match": {
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "incident_id": {
           "title": "Incident Id",
@@ -253,10 +253,12 @@
           "type": "string"
         },
         "log_cluster_template": {
+          "default": "",
           "title": "Log Cluster Template",
           "type": "string"
         },
         "distance": {
+          "default": 0.0,
           "minimum": 0.0,
           "title": "Distance",
           "type": "number"
@@ -281,8 +283,6 @@
         "match_type",
         "target_service",
         "severity",
-        "log_cluster_template",
-        "distance",
         "similarity"
       ],
       "title": "Phase2Match",

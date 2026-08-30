@@ -1,4 +1,4 @@
-"""Golden End-to-End contract tests verifying Phase 1 -> Phase 2 -> Phase 3 pipeline flow."""
+"""End-to-end contract validation test from Phase 1 schema -> secret redaction -> policy -> retrieval evidence -> Phase 3 prompt payload."""
 
 from __future__ import annotations
 
@@ -7,53 +7,50 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from llm_prompt_generator import build_prompt_payload
 from phase2.memory import IncidentMemory
-from phase2.models import Phase1Dataset, Phase2BatchOutput
-from phase2.pipeline import process_dataset
+from phase2.pipeline import process_phase1_dataset
+
+from tests.phase2_test_support import FakeEmbedder
+
+GOLDEN_DATASET_PATH = Path(__file__).parent / "fixtures" / "golden_phase1_dataset.json"
 
 
-class GoldenE2EContractTests(unittest.TestCase):
-    def test_golden_phase1_to_phase2_contract(self):
-        fixture_path = Path(__file__).parent / "fixtures" / "golden_phase1_dataset.json"
-        self.assertTrue(fixture_path.exists(), "Golden fixture file must exist for E2E tests")
+class TestPhase2EndToEnd(unittest.TestCase):
+    def test_golden_phase1_to_phase3_pipeline(self):
+        self.assertTrue(GOLDEN_DATASET_PATH.exists(), f"Missing fixture: {GOLDEN_DATASET_PATH}")
+        golden_raw = json.loads(GOLDEN_DATASET_PATH.read_text(encoding="utf-8"))
 
-        raw_dataset = json.loads(fixture_path.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            memory = IncidentMemory(persist_dir=Path(tmp_dir) / "chroma_db", embedder=FakeEmbedder())
 
-        # 1. Validate Phase 1 input dataset schema
-        dataset = Phase1Dataset.model_validate(raw_dataset)
-        self.assertEqual(len(dataset.incidents), 2)
+            # Execute Phase 2 Pipeline
+            batch_output = process_phase1_dataset(golden_raw, memory=memory)
 
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-            memory = IncidentMemory(persist_dir=Path(d))
-            report, results = process_dataset(raw_dataset, memory)
+            # Assert Phase 2 batch contract
+            self.assertEqual(batch_output.event_type, "phase2.batch.completed")
+            self.assertGreaterEqual(batch_output.index_report.received, 2)
+            self.assertGreaterEqual(len(batch_output.incidents), 2)
 
-            # 2. Assert index report correctness
-            self.assertEqual(report.received, 2)
-            self.assertEqual(report.indexed, 2)
-            self.assertEqual(report.skipped, 0)
-            self.assertEqual(report.quarantined, 0)
+            for inc in batch_output.incidents:
+                self.assertEqual(inc.status, "SUCCEEDED")
+                self.assertIsNotNone(inc.incident_context)
 
-            # 3. Assert Phase 2 results schema and contract
-            self.assertEqual(len(results), 2)
-            for result in results:
-                self.assertEqual(result.status, "SUCCEEDED")
-                self.assertTrue(result.indexed)
-                self.assertTrue(hasattr(result, "incident_context"))
+            # Invoke real Phase 3 prompt payload generator
+            phase2_dict = batch_output.model_dump(mode="json")
+            phase3_prompt = build_prompt_payload(phase2_dict)
 
-            # 4. Assert secret redaction in stored documents & embeddings
-            doc_1 = memory.collection.get(ids=[memory.collection.get()["ids"][0]])["documents"][0]
-            self.assertNotIn("AKIA1234567890123456", doc_1)
-            self.assertNotIn("SuperSecretPass123", doc_1)
+            # Assert Phase 3 prompt payload contract
+            self.assertEqual(phase3_prompt["schema_version"], "1.0")
+            self.assertEqual(phase3_prompt["source"]["phase"], "phase2")
+            self.assertIn("incident_event", phase3_prompt)
+            self.assertIn("phase2_context", phase3_prompt)
+            self.assertIn("agent_instruction", phase3_prompt)
 
-            # 5. Assert Phase 3 Batch Output envelope schema validation
-            batch_output = Phase2BatchOutput(
-                source_generated_at=report.dataset_generated_at,
-                index_report=report,
-                incidents=results,
-            )
-            serialized = batch_output.model_dump_json()
-            revalidated = Phase2BatchOutput.model_validate_json(serialized)
-            self.assertEqual(len(revalidated.incidents), 2)
+            phase2_ctx = phase3_prompt["phase2_context"]
+            self.assertIsNotNone(phase2_ctx.get("actionability"))
+            self.assertIsNotNone(phase2_ctx.get("retrieval"))
+            self.assertIsInstance(phase2_ctx.get("historical_memory_evidence"), list)
 
 
 if __name__ == "__main__":

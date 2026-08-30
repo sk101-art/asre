@@ -95,17 +95,20 @@ class ActionabilityAssessment(BaseModel):
 
 
 class Phase2Match(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
     incident_id: str
     fingerprint: str
     match_type: Literal["exact", "semantic"]
     retrieval_scope: Literal["same_service", "cross_service"] = "same_service"
     target_service: str
     severity: str
-    log_cluster_template: str
-    distance: float = Field(ge=0.0)
+    log_cluster_template: str = ""
+    distance: float = Field(default=0.0, ge=0.0)
     similarity: float = Field(ge=0.0, le=1.0)
     trace_ids: list[str] = Field(default_factory=list)
+
+
+Phase2RetrievedIncident = Phase2Match
 
 
 class RetrievalSummary(BaseModel):

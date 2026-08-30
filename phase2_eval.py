@@ -1,186 +1,194 @@
-"""Evaluation framework for Phase 2 embedding quality, thresholds, and metrics calculation."""
+"""Phase 2 evaluation suite for semantic retrieval metrics across similarity threshold candidates.
+
+PROVISIONAL NOTICE: Evaluation metrics reported here are computed strictly on synthetic query cases.
+Production quality certification remains BLOCKED until human-reviewed ground truth labels are provided.
+"""
 
 from __future__ import annotations
 
 import json
-import tempfile
+import math
 from pathlib import Path
-from typing import Any
 
-from phase2.config import PROVISIONAL_MIN_SIMILARITY, VALIDATION_ARTIFACTS_DIR
+from phase2.config import VALIDATION_ARTIFACTS_DIR
 from phase2.memory import IncidentMemory
+
+# Synthetic evaluation cases (positive matching and negative distraction cases)
+EVAL_CASES = [
+    {
+        "query": "Database connection pool exhausted under high traffic load",
+        "target_service": "payment-service",
+        "expected_incident_id": "inc_pay_001",
+        "is_positive": True,
+    },
+    {
+        "query": "PostgreSQL connection timeout error 500 in payment gateway",
+        "target_service": "payment-service",
+        "expected_incident_id": "inc_pay_001",
+        "is_positive": True,
+    },
+    {
+        "query": "Redis cache node out of memory error in auth service",
+        "target_service": "auth-service",
+        "expected_incident_id": "inc_auth_002",
+        "is_positive": True,
+    },
+    {
+        "query": "Kafka message consumer group rebalance timeout in order queue",
+        "target_service": "order-service",
+        "expected_incident_id": "inc_ord_003",
+        "is_positive": True,
+    },
+    {
+        "query": "Random benign diagnostic log message without system failure",
+        "target_service": "api-gateway",
+        "expected_incident_id": None,
+        "is_positive": False,
+    },
+    {
+        "query": "User profile avatar image uploaded successfully",
+        "target_service": "user-service",
+        "expected_incident_id": None,
+        "is_positive": False,
+    },
+    {
+        "query": "Scheduled cron job backup completed in 1.2 seconds",
+        "target_service": "system-cron",
+        "expected_incident_id": None,
+        "is_positive": False,
+    },
+]
 
 
 def calculate_mrr(rank: int | None) -> float:
-    return 1.0 / rank if rank and rank > 0 else 0.0
+    """Reciprocal rank calculation."""
+    return 1.0 / rank if rank is not None else 0.0
 
 
 def calculate_ndcg(rank: int | None) -> float:
-    import math
+    """Normalized Discounted Cumulative Gain for single target item."""
+    return 1.0 / math.log2(rank + 1) if rank is not None else 0.0
 
-    return 1.0 / math.log2(rank + 1) if rank and rank > 0 else 0.0
 
+def run_evaluation(memory: IncidentMemory, thresholds: list[float] | None = None) -> dict:
+    """Evaluate retrieval metrics: calibrate threshold on calibration split, report on held-out test split."""
+    if thresholds is None:
+        thresholds = [0.30, 0.40, 0.50, 0.60, 0.65]
 
-def run_evaluation() -> dict[str, Any]:
-    # Calibration dataset split
-    calibration_dataset = {
-        "generated_at": "2026-08-30T10:00:00Z",
-        "incidents": [
-            {
-                "incident_event": {
-                    "incident_id": "oom_1",
-                    "target_service": "redis-cache",
-                    "severity": "CRITICAL",
-                    "priority_score": 95.0,
-                    "occurrence_count": 15,
-                },
-                "telemetry_evidence": {
-                    "log_cluster_template": "OOM command not allowed when used memory > 'maxmemory'.",
-                    "log_samples": [],
-                },
-            },
-            {
-                "incident_event": {
-                    "incident_id": "slow_query_1",
-                    "target_service": "postgres-db",
-                    "severity": "HIGH",
-                    "priority_score": 60.0,
-                    "occurrence_count": 5,
-                },
-                "telemetry_evidence": {
-                    "log_cluster_template": "duration: 15000.000 ms  statement: SELECT * FROM giant_table",
-                    "log_samples": [],
-                },
-            },
-            {
-                "incident_event": {
-                    "incident_id": "conn_refused_1",
-                    "target_service": "auth-service",
-                    "severity": "CRITICAL",
-                    "priority_score": 99.0,
-                    "occurrence_count": 50,
-                },
-                "telemetry_evidence": {
-                    "log_cluster_template": "Connection refused to redis-cache:6379",
-                    "log_samples": [],
-                },
-            },
-        ],
+    # Deterministic calibration/test split (odd/even indices) to avoid
+    # threshold-selection overfitting: the threshold is chosen on the
+    # calibration cases and final metrics are reported on held-out cases.
+    calibration_cases = [c for i, c in enumerate(EVAL_CASES) if i % 2 == 0]
+    test_cases = [c for i, c in enumerate(EVAL_CASES) if i % 2 == 1]
+
+    report = {
+        "status": "PROVISIONAL_SYNTHETIC_ONLY",
+        "certification_status": "BLOCKED_PENDING_HUMAN_LABELS",
+        "split": {
+            "calibration_cases": len(calibration_cases),
+            "test_cases": len(test_cases),
+            "method": "deterministic_odd_even_split",
+        },
+        "threshold_evaluations": {},
     }
 
-    # Test split queries (positive + negative control cases)
-    test_split_queries = [
-        {
-            "query": "Redis is out of memory and rejecting writes",
-            "expected_id": "oom_1",
-            "is_positive": True,
-            "description": "OOM killer (positive)",
-        },
-        {
-            "query": "Database query timeout fetching large table",
-            "expected_id": "slow_query_1",
-            "is_positive": True,
-            "description": "Slow query (positive)",
-        },
-        {
-            "query": "Cannot connect to cache server",
-            "expected_id": "conn_refused_1",
-            "is_positive": True,
-            "description": "Connection refused (positive)",
-        },
-        {
-            "query": "HTTP 200 OK User login succeeded",
-            "expected_id": None,
-            "is_positive": False,
-            "description": "Normal log noise (negative control)",
-        },
-        {
-            "query": "Unrelated kernel memory page dump on node-04",
-            "expected_id": None,
-            "is_positive": False,
-            "description": "Unrelated kernel log (negative control)",
-        },
-    ]
+    def evaluate_cases(cases: list[dict], thresh: float) -> dict:
+        tp = fp = tn = fn = 0
+        r1_hits = r3_hits = r5_hits = 0
+        mrr_sum = ndcg_sum = 0.0
+        pos_count = 0
 
-    thresholds = [0.30, 0.40, 0.50, 0.60, 0.65, 0.70]
-    eval_results: dict[str, Any] = {}
+        for case in cases:
+            matches = memory.search(
+                case["query"],
+                target_service=case["target_service"],
+                top_k=5,
+                min_similarity=thresh,
+            )
 
-    with tempfile.TemporaryDirectory() as d:
-        memory = IncidentMemory(persist_dir=Path(d))
-        memory.index_dataset(calibration_dataset)
+            expected_id = case["expected_incident_id"]
+            matched_ids = [m.incident_id for m in matches]
 
-        print("--- PHASE 2 RETRIEVAL EVALUATION REPORT ---")
-        print("Note: Synthetic evaluation is for regression testing only.")
-        print(
-            "Engineering verification complete; production retrieval-quality certification remains blocked pending human-reviewed labels."
-        )
-        print("\nPERFORMANCE METRICS BY THRESHOLD:")
-
-        for t in thresholds:
-            tp, fp, tn, fn = 0, 0, 0, 0
-            mrr_sum, ndcg_sum = 0.0, 0.0
-            pos_count = sum(1 for q in test_split_queries if q["is_positive"])
-
-            for tc in test_split_queries:
-                matches = memory.search(tc["query"], top_k=5, min_similarity=t)
-                matched_ids = [m.incident_id for m in matches]
-
-                if tc["is_positive"]:
-                    if matches and matches[0].incident_id == tc["expected_id"]:
-                        tp += 1
-                        mrr_sum += calculate_mrr(1)
-                        ndcg_sum += calculate_ndcg(1)
-                    elif tc["expected_id"] in matched_ids:
-                        rank = matched_ids.index(tc["expected_id"]) + 1
-                        tp += 1
-                        mrr_sum += calculate_mrr(rank)
-                        ndcg_sum += calculate_ndcg(rank)
-                    else:
-                        fn += 1
+            if case["is_positive"]:
+                pos_count += 1
+                if matches:
+                    tp += 1
                 else:
-                    if matches:
-                        fp += 1
-                    else:
-                        tn += 1
+                    fn += 1
 
-            precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-            recall = tp / pos_count if pos_count > 0 else 0.0
-            f1 = (
-                (2 * precision * recall) / (precision + recall)
-                if (precision + recall) > 0
-                else 0.0
-            )
-            fpr = fp / (fp + tn) if (fp + tn) > 0 else 0.0
-            mean_mrr = mrr_sum / pos_count if pos_count > 0 else 0.0
-            mean_ndcg = ndcg_sum / pos_count if pos_count > 0 else 0.0
+                rank = None
+                if expected_id and expected_id in matched_ids:
+                    rank = matched_ids.index(expected_id) + 1
 
-            eval_results[f"threshold_{t:.2f}"] = {
-                "threshold": t,
-                "precision": round(precision, 4),
-                "recall_at_1": round(recall, 4),
-                "f1_score": round(f1, 4),
-                "false_positive_rate": round(fpr, 4),
-                "mrr": round(mean_mrr, 4),
-                "ndcg": round(mean_ndcg, 4),
-            }
+                if rank == 1:
+                    r1_hits += 1
+                if rank and rank <= 3:
+                    r3_hits += 1
+                if rank and rank <= 5:
+                    r5_hits += 1
 
-            print(
-                f"T={t:.2f} | Precision: {precision:.2f} | Recall: {recall:.2f} | F1: {f1:.2f} | FPR: {fpr:.2f} | MRR: {mean_mrr:.2f}"
-            )
+                mrr_sum += calculate_mrr(rank)
+                ndcg_sum += calculate_ndcg(rank)
+            else:
+                if matches:
+                    fp += 1
+                else:
+                    tn += 1
 
-    report_payload = {
-        "status": "PROVISIONAL",
-        "certification_note": "Engineering verification complete; production retrieval-quality certification remains blocked pending human-reviewed labels.",
-        "provisional_threshold": PROVISIONAL_MIN_SIMILARITY,
-        "metrics_by_threshold": eval_results,
-    }
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0.0
+        fpr = fp / (fp + tn) if (fp + tn) > 0 else 0.0
+        fnr = fn / (fn + tp) if (fn + tp) > 0 else 0.0
+
+        return {
+            "threshold": thresh,
+            "precision": round(precision, 4),
+            "recall": round(recall, 4),
+            "f1_score": round(f1, 4),
+            "false_positive_rate": round(fpr, 4),
+            "false_negative_rate": round(fnr, 4),
+            "recall_at_1": round(r1_hits / pos_count, 4) if pos_count else 0.0,
+            "recall_at_3": round(r3_hits / pos_count, 4) if pos_count else 0.0,
+            "recall_at_5": round(r5_hits / pos_count, 4) if pos_count else 0.0,
+            "mrr": round(mrr_sum / pos_count, 4) if pos_count else 0.0,
+            "ndcg": round(ndcg_sum / pos_count, 4) if pos_count else 0.0,
+            "tp": tp,
+            "fp": fp,
+            "tn": tn,
+            "fn": fn,
+        }
+
+    # Phase 1: calibrate threshold on calibration split (select by F1)
+    best_threshold = thresholds[0]
+    best_f1 = -1.0
+    for thresh in thresholds:
+        metrics = evaluate_cases(calibration_cases, thresh)
+        report["threshold_evaluations"][f"threshold_{thresh:.2f}"] = {
+            **metrics,
+            "split": "calibration",
+        }
+        if metrics["f1_score"] > best_f1:
+            best_f1 = metrics["f1_score"]
+            best_threshold = thresh
+
+    report["selected_threshold"] = best_threshold
+    report["selected_threshold_calibration_f1"] = round(best_f1, 4)
+
+    # Phase 2: report final metrics on held-out test split at selected threshold
+    test_metrics = evaluate_cases(test_cases, best_threshold)
+    report["test_evaluation"] = {**test_metrics, "split": "test"}
 
     VALIDATION_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     out_file = VALIDATION_ARTIFACTS_DIR / "phase2_eval_report.json"
-    out_file.write_text(json.dumps(report_payload, indent=2), encoding="utf-8")
-    print(f"\nEvaluation report artifact saved to {out_file}")
-    return report_payload
+    out_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"Evaluation report written to {out_file}")
+    print(f"Selected threshold: {best_threshold} (calibration F1={best_f1:.4f})")
+    print(f"Held-out test metrics: {json.dumps(test_metrics, indent=2)}")
+    return report
 
 
 if __name__ == "__main__":
-    run_evaluation()
+    mem = IncidentMemory()
+    res = run_evaluation(mem)
+    print(json.dumps(res, indent=2))
