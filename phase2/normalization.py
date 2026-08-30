@@ -1,4 +1,4 @@
-"""Canonical normalization shared by exact and semantic retrieval."""
+"""Canonical normalization and secret redaction utilities for Phase 2."""
 
 from __future__ import annotations
 
@@ -11,18 +11,49 @@ _UUID_RE = re.compile(
     re.IGNORECASE,
 )
 _HEX_RE = re.compile(r"\b0x[0-9a-f]+\b", re.IGNORECASE)
-_SECRET_RE = re.compile(
-    r"(?i)(api[_-]?key|secret|password|token|bearer|credentials?)[\s:=]+[\"']?[^\s\"',]+[\"']?",
-    re.IGNORECASE,
+
+# Comprehensive Secret Redaction Patterns
+_AWS_KEY_RE = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
+_AWS_SECRET_RE = re.compile(
+    r"(?i)(aws[_-]?secret[_-]?access[_-]?key|aws[_-]?secret)[\s:=]+[\"']?[A-Za-z0-9/+=]{40}[\"']?"
+)
+_JWT_RE = re.compile(
+    r"\beyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*\b"
+)
+_URL_CREDS_RE = re.compile(r"https?://([^:]+):([^@]+)@")
+_DSN_CREDS_RE = re.compile(
+    r"(?i)(postgres|postgresql|mysql|mongodb|redis|amqp)://([^:]+):([^@]+)@"
+)
+_PEM_KEY_RE = re.compile(
+    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----"
+)
+_GENERIC_SECRET_RE = re.compile(
+    r"(?i)(api[_-]?key|secret|password|passwd|token|bearer|credentials?|private[_-]?key)[\s:=]+[\"']?[^\s\"',;]+[\"']?"
 )
 
 
+def redact_secrets(value: str) -> str:
+    """Sanitize secrets, API keys, credentials, tokens, DSNs, and PEM keys from text."""
+    if not value:
+        return ""
+    text = _PEM_KEY_RE.sub("[REDACTED_PEM_PRIVATE_KEY]", value)
+    text = _AWS_KEY_RE.sub("[REDACTED_AWS_ACCESS_KEY]", text)
+    text = _AWS_SECRET_RE.sub(r"\1=[REDACTED_AWS_SECRET]", text)
+    text = _JWT_RE.sub("[REDACTED_JWT_TOKEN]", text)
+    text = _URL_CREDS_RE.sub(r"http://\1:[REDACTED_PASSWORD]@", text)
+    text = _DSN_CREDS_RE.sub(r"\1://\2:[REDACTED_PASSWORD]@", text)
+    text = _GENERIC_SECRET_RE.sub(r"\1 <REDACTED>", text)
+    return text
+
+
 def normalize_template(value: str) -> str:
-    """Return a stable representation without destroying error semantics."""
-    normalized = _SECRET_RE.sub(r"\1 <REDACTED>", value.strip())
-    normalized = _UUID_RE.sub("<UUID>", normalized)
-    normalized = _HEX_RE.sub("<HEX>", normalized)
-    return _SPACE_RE.sub(" ", normalized).casefold()
+    """Return a stable canonical representation of log templates without destroying error semantics."""
+    if not value:
+        return ""
+    text = redact_secrets(value.strip())
+    text = _UUID_RE.sub("<UUID>", text)
+    text = _HEX_RE.sub("<HEX>", text)
+    return _SPACE_RE.sub(" ", text).casefold()
 
 
 def incident_fingerprint(target_service: str, log_template: str) -> str:

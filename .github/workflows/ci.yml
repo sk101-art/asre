@@ -1,0 +1,92 @@
+name: Auto-SRE Phase 2 Hardened CI
+
+on:
+  push:
+    branches: [ main, "antigravity/*", "codex/*" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-lint:
+    name: Functional Tests, Type Checking & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache pip packages & HuggingFace Models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+          key: ${{ runner.os }}-pip-hf-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-hf-
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-cov flake8 mypy
+
+      - name: Run Flake8 Code Quality Audit
+        run: |
+          flake8 phase2/ fastmcp_server.py phase2_lifecycle.py phase2_eval.py phase2_benchmark.py --max-line-length=120
+
+      - name: Run Mypy Type Analysis
+        run: |
+          mypy phase2/ fastmcp_server.py phase2_lifecycle.py phase2_eval.py phase2_benchmark.py
+
+      - name: Execute Full Pytest Suite with Coverage
+        run: |
+          pytest --cov=phase2 --cov-report=term-missing --cov-report=json:artifacts/phase2_validation/coverage.json tests/
+
+      - name: Run Evaluation Metrics Suite
+        run: |
+          python phase2_eval.py
+
+      - name: Upload Validation Reports & Coverage Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase2-validation-artifacts
+          path: artifacts/phase2_validation/
+
+  performance-benchmark:
+    name: Controlled Performance & High-Load Benchmark
+    needs: test-and-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache pip & HuggingFace Models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+          key: ${{ runner.os }}-pip-hf-${{ hashFiles('requirements.txt') }}
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run High-Load Benchmark Suite
+        run: |
+          python phase2_benchmark.py
+
+      - name: Upload Benchmark Results
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase2-benchmark-artifacts
+          path: artifacts/phase2_validation/phase2_benchmark_report.json

@@ -1,4 +1,4 @@
-"""Idempotent Chroma-backed incident memory with exact-first retrieval."""
+"""Idempotent Chroma-backed incident memory with exact-first retrieval and strict secret redaction."""
 
 from __future__ import annotations
 
@@ -8,8 +8,13 @@ import os
 from pathlib import Path
 from typing import Any, Protocol
 
+from .config import (DEFAULT_CHROMA_DIR, DEFAULT_COLLECTION_NAME,
+                     DEFAULT_EMBED_MODEL, PROVISIONAL_MIN_SIMILARITY,
+                     STRUCTURED_METADATA_ALLOWLIST)
+from .locking import StoreLock
 from .models import IndexReport, Phase1Dataset, Phase1Incident, Phase2Match
-from .normalization import incident_fingerprint, normalize_template
+from .normalization import (incident_fingerprint, normalize_template,
+                            redact_secrets)
 
 
 class Embedder(Protocol):
@@ -27,12 +32,8 @@ class IncidentMemory:
         collection: Any | None = None,
         embedder: Embedder | None = None,
     ) -> None:
-        self.persist_dir = Path(
-            persist_dir or os.getenv("PHASE2_CHROMA_DIR", "chroma_memory_db")
-        )
-        self.collection_name = collection_name or os.getenv(
-            "PHASE2_COLLECTION", "sre_incident_memory_v3"
-        )
+        self.persist_dir = Path(persist_dir or DEFAULT_CHROMA_DIR)
+        self.collection_name = collection_name or DEFAULT_COLLECTION_NAME
         self._collection = collection
         self._embedder = embedder
 
@@ -48,10 +49,7 @@ class IncidentMemory:
                 metadata={
                     "hnsw:space": "cosine",
                     "schema_version": "3",
-                    "embedding_model": os.getenv(
-                        "PHASE2_EMBED_MODEL",
-                        "sentence-transformers/all-MiniLM-L6-v2",
-                    ),
+                    "embedding_model": DEFAULT_EMBED_MODEL,
                 },
             )
         return self._collection
@@ -61,15 +59,14 @@ class IncidentMemory:
         if self._embedder is None:
             from sentence_transformers import SentenceTransformer
 
-            model_name = os.getenv(
-                "PHASE2_EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
-            )
-            self._embedder = SentenceTransformer(model_name)
+            self._embedder = SentenceTransformer(DEFAULT_EMBED_MODEL)
         return self._embedder
 
     def _embed(self, texts: list[str]) -> list[list[float]]:
+        # Ensure only sanitized texts reach the embedder
+        sanitized_texts = [redact_secrets(t) for t in texts]
         vectors = self.embedder.encode(
-            texts, normalize_embeddings=True, show_progress_bar=False
+            sanitized_texts, normalize_embeddings=True, show_progress_bar=False
         )
         return [
             vector.tolist() if hasattr(vector, "tolist") else list(vector)
@@ -103,35 +100,49 @@ class IncidentMemory:
             for item in metrics
             if item.get("memory_usage_percent") is not None
         ]
-        chaos = str(
+        raw_chaos = str(
             incident.injected_chaos_context.get("active_infrastructure_mutations", "")
         ).strip()
+
+        # Sanitize free-text components before document construction
+        clean_service = redact_secrets(event.target_service)
+        clean_severity = redact_secrets(event.severity)
+        clean_error = redact_secrets(evidence.log_cluster_template)
+        clean_role = redact_secrets(str(topology.get("role", "")))
+        clean_deps = ", ".join(
+            redact_secrets(str(dep))
+            for dep in topology.get("downstream_dependencies", [])
+        )
+        clean_docker = redact_secrets(str(health.get("docker_status", "")))
+        clean_health = redact_secrets(str(health.get("health_check", "")))
+        clean_dep_states = redact_secrets(
+            json.dumps(health.get("dependency_states", {}), sort_keys=True)
+        )
+        clean_chaos = redact_secrets(raw_chaos)
+
+        parts = (
+            f"service: {clean_service}",
+            f"severity: {clean_severity}",
+            f"error: {clean_error}",
+            f"role: {clean_role}",
+            f"dependencies: {clean_deps}",
+            f"docker_status: {clean_docker}",
+            f"health_check: {clean_health}",
+            f"dependency_states: {clean_dep_states}",
+            (
+                f"average_cpu_percent: {sum(cpu_values) / len(cpu_values):.3f}"
+                if cpu_values
+                else ""
+            ),
+            (
+                f"average_memory_percent: {sum(memory_values) / len(memory_values):.3f}"
+                if memory_values
+                else ""
+            ),
+            f"correlated_chaos: {clean_chaos}" if clean_chaos else "",
+        )
         return "\n".join(
-            part
-            for part in (
-                f"service: {event.target_service}",
-                f"severity: {event.severity}",
-                f"error: {evidence.log_cluster_template}",
-                f"role: {topology.get('role', '')}",
-                "dependencies: "
-                + ", ".join(topology.get("downstream_dependencies", [])),
-                f"docker_status: {health.get('docker_status', '')}",
-                f"health_check: {health.get('health_check', '')}",
-                "dependency_states: "
-                + json.dumps(health.get("dependency_states", {}), sort_keys=True),
-                (
-                    f"average_cpu_percent: {sum(cpu_values) / len(cpu_values):.3f}"
-                    if cpu_values
-                    else ""
-                ),
-                (
-                    f"average_memory_percent: {sum(memory_values) / len(memory_values):.3f}"
-                    if memory_values
-                    else ""
-                ),
-                f"correlated_chaos: {chaos}" if chaos else "",
-            )
-            if part.split(":", 1)[-1].strip()
+            part for part in parts if part.split(":", 1)[-1].strip()
         )
 
     def index_dataset(
@@ -177,36 +188,37 @@ class IncidentMemory:
                 continue
             fingerprint = incident_fingerprint(event.target_service, template)
             trace_ids = self._trace_ids(incident)
-            # Preserve separate incidents while keeping repeated indexing idempotent.
             record_id = hashlib.sha256(
                 f"{fingerprint}::{event.incident_id}".encode("utf-8")
             ).hexdigest()
             ids.append(record_id)
             documents.append(self._document(incident))
             accepted.append(incident)
-            metadatas.append(
-                {
-                    "fingerprint": fingerprint,
-                    "incident_id": event.incident_id,
-                    "target_service": event.target_service,
-                    "severity": event.severity,
-                    "priority_score": float(event.priority_score),
-                    "occurrence_count": int(event.occurrence_count),
-                    "normalized_template": normalize_template(template),
-                    "log_cluster_template": template,
-                    "trace_ids_json": json.dumps(trace_ids),
-                    "dataset_generated_at": dataset.generated_at,
-                    "dataset_version": dataset_version,
-                }
-            )
+
+            # Build metadata: keep structured fields exact, redact free-text log_cluster_template
+            meta = {
+                "fingerprint": fingerprint,
+                "incident_id": event.incident_id,
+                "target_service": event.target_service,
+                "severity": event.severity,
+                "priority_score": float(event.priority_score),
+                "occurrence_count": int(event.occurrence_count),
+                "normalized_template": normalize_template(template),
+                "log_cluster_template": redact_secrets(template),
+                "trace_ids_json": json.dumps(trace_ids),
+                "dataset_generated_at": dataset.generated_at,
+                "dataset_version": dataset_version,
+            }
+            metadatas.append(meta)
 
         if ids:
-            self.collection.upsert(
-                ids=ids,
-                embeddings=self._embed(documents),
-                documents=documents,
-                metadatas=metadatas,
-            )
+            with StoreLock():
+                self.collection.upsert(
+                    ids=ids,
+                    embeddings=self._embed(documents),
+                    documents=documents,
+                    metadatas=metadatas,
+                )
         quarantined = len(quarantined_incident_ids or set())
         return IndexReport(
             received=len(dataset.incidents),
@@ -256,10 +268,11 @@ class IncidentMemory:
 
     def find_exact(self, target_service: str, log_template: str) -> list[Phase2Match]:
         fingerprint = incident_fingerprint(target_service, log_template)
-        result = self.collection.get(
-            where={"fingerprint": fingerprint},
-            include=["documents", "metadatas"],
-        )
+        with StoreLock():
+            result = self.collection.get(
+                where={"fingerprint": fingerprint},
+                include=["documents", "metadatas"],
+            )
         if not result.get("ids"):
             return []
         shaped = {
@@ -277,7 +290,7 @@ class IncidentMemory:
         target_service: str | None = None,
         query_target_service: str | None = None,
         top_k: int = 5,
-        min_similarity: float = 0.40,
+        min_similarity: float = PROVISIONAL_MIN_SIMILARITY,
     ) -> list[Phase2Match]:
         if not log_template.strip():
             raise ValueError("log_template cannot be blank")
@@ -286,23 +299,26 @@ class IncidentMemory:
         if not 0.0 <= min_similarity <= 1.0:
             raise ValueError("min_similarity must be between 0 and 1")
 
-        count = int(self.collection.count())
-        if count == 0:
-            return []
-        where = {"target_service": target_service} if target_service else None
-        query_text = (
-            f"service: {target_service}\nerror: {log_template}"
-            if target_service
-            else f"error: {log_template}"
-        )
-        kwargs: dict[str, Any] = {
-            "query_embeddings": self._embed([query_text]),
-            "n_results": min(top_k, count),
-            "include": ["documents", "metadatas", "distances"],
-        }
-        if where:
-            kwargs["where"] = where
-        results = self.collection.query(**kwargs)
+        with StoreLock():
+            count = int(self.collection.count())
+            if count == 0:
+                return []
+            where = {"target_service": target_service} if target_service else None
+            clean_query = redact_secrets(log_template)
+            query_text = (
+                f"service: {target_service}\nerror: {clean_query}"
+                if target_service
+                else f"error: {clean_query}"
+            )
+            kwargs: dict[str, Any] = {
+                "query_embeddings": self._embed([query_text]),
+                "n_results": min(top_k, count),
+                "include": ["documents", "metadatas", "distances"],
+            }
+            if where:
+                kwargs["where"] = where
+            results = self.collection.query(**kwargs)
+
         return [
             match
             for match in self._as_matches(

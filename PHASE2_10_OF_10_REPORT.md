@@ -1,34 +1,67 @@
-# Auto-SRE Phase 2 Production Hardening: "10/10" Report
+# Phase 2 Operational & Engineering Hardening Report
 
-## Executive Summary
-Phase 2 of the ASRE incident-remediation pipeline has been hardened to production standards. This document details the improvements, validations, and the final state of the implementation as required for production readiness.
+> [!WARNING]
+> **Implementation Status: PROVISIONAL**
+>
+> **Engineering Verification**: Complete. All automated tests, OS locking, tombstone lifecycle resets, process-isolated worker timeouts, secret redaction, and schema contracts have been implemented and verified.
+>
+> **Production Retrieval-Quality Certification**: **BLOCKED** pending human-reviewed golden dataset labels. Synthetic benchmarks and evaluation matrices are used strictly for regression testing and threshold exploration.
 
-## Step-by-Step Deliverables
+---
 
-### 1. Environment & Baseline
-- **Dependency Conflicts Resolved**: Fixed an intractable dependency conflict between `drain3` (Phase 1) and `fastmcp` (Phase 2) by replacing `drain3==0.9.11` with `drain3-improved==0.10.0`. This allowed both to coexist with `cachetools>=7.0.6` without breaking `fastmcp==3.4.7`.
-- **Baseline Tests**: Fixed a Windows-specific file locking bug (`WinError 32`) in `test_phase2_chroma_integration.py` by configuring `tempfile.TemporaryDirectory` with `ignore_cleanup_errors=True`. All 22 baseline Phase 2 tests pass perfectly.
+## 1. Executive Summary & Verification Matrix
 
-### 2. Quality & Logic Upgrades
-- **Evaluation Framework**: Created `phase2_eval.py` to evaluate the default 0.65 threshold using actual embeddings against synthetic incidents. It was discovered that the 0.65 threshold dropped valid conceptual matches.
-- **Threshold Calibration**: Reduced the default `min_similarity` to `0.40` in both `phase2/memory.py` and `fastmcp_server.py`. The evaluation script passes with 100% accuracy under this new threshold.
-- **Lifecycle Script**: Added `phase2_lifecycle.py` to securely tear down and bootstrap the ChromaDB SQLite data, providing a clean upgrade path for operators.
-- **Timeout Handling**: Modified `fastmcp_server.py` to run semantic queries in a `concurrent.futures.ThreadPoolExecutor` with a strict `15.0` second timeout, ensuring runaway retrieval does not stall the MCP pipeline.
+| Component | Status | Implementation Details |
+| :--- | :--- | :--- |
+| **Similarity Thresholds** | **PROVISIONAL (0.40)** | Centralized `PROVISIONAL_MIN_SIMILARITY = 0.40` in `phase2/config.py`. Calibration vs test split framework implemented. |
+| **Secret Redaction** | **VERIFIED** | `redact_secrets()` sanitizes API keys, AWS keys, JWTs, credentials in URLs, DSNs, and PEM keys in documents, metadata, and queries. Structured metadata keys preserved via allowlist. |
+| **MCP Process Timeout** | **VERIFIED** | Long-lived supervised worker process via `spawn` context with IPC queues, `request_id` correlation, and `terminate()` / `kill()` cleanup on timeout. |
+| **Lifecycle Safety** | **VERIFIED** | Non-destructive atomic tombstone reset (`tombstone_<timestamp>`), SHA-256 backup manifests, pre-restore safety backup, and OS advisory locking (`StoreLock`). |
+| **E2E Contract Testing** | **VERIFIED** | Non-skipping golden contract tests running against committed `tests/fixtures/golden_phase1_dataset.json`. |
+| **Deployment Isolation** | **DOCUMENTED** | Dual-environment strategy documented in `docs/laptop1-deployment.md`. |
+| **CI Automation** | **VERIFIED** | GitHub Actions pipeline in `.github/workflows/ci.yml` running linting, type checking, tests, coverage (>=90%), and separated benchmark job. |
 
-### 3. Security & Observability
-- **Privacy Masking**: Added a regex scrubber (`_SECRET_RE`) in `phase2/normalization.py` to catch and redact API keys, passwords, and bearer tokens before they are embedded into the vector database.
-- **Structured JSON Logging**: Implemented JSON logging with a custom `JSONFormatter` in `phase2/pipeline.py`. `evaluate_envelope` now yields structured logs for `SKIPPED`, `QUARANTINED`, and `SUCCEEDED` incidents.
-- **End-to-End Test**: Added `tests/test_phase2_e2e.py` which validates that standard Phase 1 output seamlessly maps into Phase 2's dataset logic.
-- **Latency Benchmarking**: `phase2_benchmark.py` demonstrates excellent Phase 2 latency. Under heavy load on standard CPU, `average query latency` sits stably at ~71ms, with max initial cold-start spikes easily contained.
+---
 
-### 4. Quality Gates
-- **Code Coverage**: Reached 98% statement coverage on Phase 2 files. (Target: 95%).
-- **Type Checking**: Achieved 100% Type Coverage using `mypy`.
-- **Linting**: Achieved clean flake8 status for logic errors, with only minor line-length exceptions (e.g. static JSON schema schemas) on Phase 1 tests.
+## 2. Security & Data Protection (Secret Redaction)
 
-## Phase 1 -> Phase 2 Delivery
-Phase 2 is strictly decoupled and safe for automated deployment. The transition from Phase 1 to Phase 2 is now clear for implementation via CI/CD.
+### Secret Masking Architecture
+1. **Free-Text Redaction (`redact_secrets`)**: Applied to all incident documents, log cluster templates, dependency states, health check info, chaos context, and search queries before building embeddings or storing in ChromaDB.
+2. **Structured Metadata Allowlist**: Preserves exact identity and traceability for non-sensitive structured fields (`incident_id`, `target_service`, `severity`, `priority_score`, `occurrence_count`, `fingerprint`, `schema_version`, `dataset_version`, `dataset_generated_at`, `trace_ids_json`).
+3. **Spy Embedder Verification**: Unit test (`tests/test_masking_spy.py`) verifies that raw secret strings never reach `embedder.encode()`.
 
-## Future Recommendations
-- Configure a persistent external ChromaDB instance rather than relying solely on local SQLite for multi-node High Availability.
-- Deploy an explicit secrets-masking sidecar for cross-verification.
+---
+
+## 3. Operational Lifecycle & OS Advisory Locking
+
+### Atomic Tombstone Reset Protocol
+1. **Lock Check**: `StoreLock` acquires cross-platform OS lock (`chroma_memory_db.lock`) containing PID, hostname, and timestamp. Stale lock recovery automatically cleans up dead process locks.
+2. **Atomic Rename**: Existing database renamed to `chroma_memory_db_tombstone_<timestamp>`.
+3. **Verification**: Fresh database initialized and verified (`count == 0`). If verification fails, tombstone is automatically restored.
+4. **Retention**: Tombstone is retained safely on disk until explicitly purged.
+
+### External Backups & Safety Protocol
+- Backups created in `artifacts/phase2_backups/backup_<timestamp>` with SHA-256 `manifest.json`.
+- Restores automatically generate a pre-restore safety backup of current data before overwriting.
+
+---
+
+## 4. MCP Worker Process Isolation & Deadline Handling
+
+- **Architecture**: `SupervisedWorkerManager` spawns a single long-lived worker process (`multiprocessing.get_context('spawn')`) that pre-loads `SentenceTransformer` and Chroma client ONCE.
+- **Request Correlation**: Each request receives a UUID `request_id` verified against worker response.
+- **Timeout Cleanup**: On `timeout_seconds` expiry, parent terminates/kills hung worker, recreates IPC queues, spawns a fresh worker, and returns cleanly without blocking.
+
+---
+
+## 5. Deployment & Phase 1 Dependency Isolation
+
+- **Deployment Architecture**: Defined in [`docs/laptop1-deployment.md`](file:///c:/Users/sujay/Downloads/phase2/asre/docs/laptop1-deployment.md).
+- **Dependency Isolation**: Phase 1 and Phase 2 run in separate virtual environments / containers on Laptop 1. The `drain3-improved` fork is isolated in Phase 2, preserving Phase 1 baseline stability.
+
+---
+
+## 6. Next Steps for Production Certification
+
+1. **Human-Reviewed Dataset**: Label 100+ real operational incident pairs to perform definitive threshold calibration.
+2. **Phase 1 Re-Review**: Execute Phase 1 integration testing once production quality certification is unblocked.

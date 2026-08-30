@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from .config import PROVISIONAL_MIN_SIMILARITY
 from .filtering import ActionabilityPolicy
 from .memory import IncidentMemory
 from .models import (IndexReport, Phase1Dataset, Phase2BatchOutput,
@@ -151,7 +152,7 @@ def evaluate_envelope(
     policy: ActionabilityPolicy,
     *,
     top_k: int = 5,
-    min_similarity: float = 0.65,
+    min_similarity: float = PROVISIONAL_MIN_SIMILARITY,
 ) -> Phase2Result:
     """Evaluate one incident without mutating memory; safe for retries."""
     if not 1 <= top_k <= 50:
@@ -224,7 +225,7 @@ def process_dataset(
     memory: IncidentMemory,
     *,
     top_k: int = 5,
-    min_similarity: float = 0.65,
+    min_similarity: float = PROVISIONAL_MIN_SIMILARITY,
     policy: ActionabilityPolicy | None = None,
 ) -> tuple[IndexReport, list[Phase2Result]]:
     dataset = Phase1Dataset.model_validate(raw_dataset)
@@ -265,7 +266,9 @@ def main() -> None:
     )
     parser.add_argument("--output", default="frontend_data/phase2_enriched.json")
     parser.add_argument("--top-k", type=int, default=5)
-    parser.add_argument("--min-similarity", type=float, default=0.65)
+    parser.add_argument(
+        "--min-similarity", type=float, default=PROVISIONAL_MIN_SIMILARITY
+    )
     args = parser.parse_args()
 
     raw_dataset = json.loads(Path(args.dataset).read_text(encoding="utf-8"))
