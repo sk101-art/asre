@@ -1,32 +1,26 @@
-"""Read-only MCP interface for Phase 2 incident memory with long-lived supervised worker process isolation."""
+"""Read-only FastMCP interface for Phase 2 incident memory with long-lived supervised worker process isolation."""
 
 from __future__ import annotations
 
 import multiprocessing as mp
 import os
 import queue
+import threading
+import time
 import traceback
 import uuid
-from typing import Any
+from typing import Any, Callable
 
+# Fail fast on missing runtime dependencies
 try:
     from fastmcp import FastMCP
-except (ImportError, AttributeError):
+except ImportError:
     try:
         from mcp.server.fastmcp import FastMCP  # type: ignore
-    except (ImportError, AttributeError):
-        class FastMCP:  # type: ignore
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            def tool(self) -> Any:
-                def decorator(fn: Any) -> Any:
-                    return fn
-
-                return decorator
-
-            def run(self, **kwargs: Any) -> None:
-                pass
+    except ImportError as err:
+        raise ImportError(
+            "FastMCP dependency missing. Install requirements-phase2.txt to run Phase 2 server."
+        ) from err
 
 from phase2.config import (DEFAULT_TIMEOUT_SECONDS,
                            PROVISIONAL_MIN_SIMILARITY)
@@ -34,8 +28,48 @@ from phase2.config import (DEFAULT_TIMEOUT_SECONDS,
 mcp = FastMCP("Auto-SRE Phase 2 Memory")
 
 
+class WorkerInitError(RuntimeError):
+    """Raised when the supervised worker process fails to initialize (model/Chroma load failure)."""
+
+
+def handle_worker_request(memory: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Handle a single request against an initialized memory store.
+
+    Pure function with no IPC so it can be unit-tested directly in the parent
+    process; the subprocess only manages IPC and lifecycle.
+    """
+    action = request.get("action")
+    params = request.get("params") or {}
+
+    if action == "find_exact":
+        matches = memory.find_exact(
+            params.get("target_service", ""),
+            params.get("log_template", ""),
+        )
+        return {"matches": [m.model_dump(mode="json") for m in matches]}
+    if action == "search":
+        matches = memory.search(
+            params.get("error_log", ""),
+            target_service=params.get("target_service"),
+            top_k=params.get("top_k", 5),
+            min_similarity=params.get("min_similarity", PROVISIONAL_MIN_SIMILARITY),
+        )
+        return {"matches": [m.model_dump(mode="json") for m in matches]}
+    if action == "health":
+        return {
+            "status": "ready",
+            "collection": memory.collection_name,
+            "records": int(memory.collection.count()),
+        }
+    if action == "test_sleep":
+        duration = float(params.get("duration", 5.0))
+        time.sleep(duration)
+        return {"status": "slept", "duration": duration}
+    return {"error": f"Unknown action: {action}"}
+
+
 def _worker_loop(request_queue: mp.Queue, response_queue: mp.Queue) -> None:
-    """Worker process loop: initializes memory once and handles query requests sequentially."""
+    """Worker process loop: initialize memory once, signal READY, then handle requests sequentially."""
     try:
         from phase2.memory import IncidentMemory
 
@@ -43,8 +77,18 @@ def _worker_loop(request_queue: mp.Queue, response_queue: mp.Queue) -> None:
         memory._embed(["warmup query"])
     except Exception as init_exc:
         print(f"WORKER_INIT_ERROR: {init_exc}\n{traceback.format_exc()}", flush=True)
-        response_queue.put({"error": f"WorkerInitError: {init_exc}"})
+        response_queue.put(
+            {
+                "event": "init_error",
+                "error": "WorkerInitError",
+                "details": str(init_exc),
+            }
+        )
         return
+
+    # Signal successful initialization so the manager starts the per-request
+    # timeout clock only after the (potentially slow) model load completes.
+    response_queue.put({"event": "ready"})
 
     while True:
         try:
@@ -52,36 +96,8 @@ def _worker_loop(request_queue: mp.Queue, response_queue: mp.Queue) -> None:
             if req is None or req == "STOP":
                 break
 
-            req_id = req.get("request_id")
-            action = req.get("action")
-            params = req.get("params", {})
-
-            if action == "find_exact":
-                matches = memory.find_exact(
-                    params.get("target_service", ""),
-                    params.get("log_template", ""),
-                )
-                res_data = {"matches": [m.model_dump(mode="json") for m in matches]}
-            elif action == "search":
-                matches = memory.search(
-                    params.get("error_log", ""),
-                    target_service=params.get("target_service"),
-                    top_k=params.get("top_k", 5),
-                    min_similarity=params.get(
-                        "min_similarity", PROVISIONAL_MIN_SIMILARITY
-                    ),
-                )
-                res_data = {"matches": [m.model_dump(mode="json") for m in matches]}
-            elif action == "health":
-                res_data = {
-                    "status": "ready",
-                    "collection": memory.collection_name,
-                    "records": int(memory.collection.count()),
-                }
-            else:
-                res_data = {"error": f"Unknown action: {action}"}
-
-            response_queue.put({"request_id": req_id, "data": res_data})
+            res_data = handle_worker_request(memory, req)
+            response_queue.put({"request_id": req.get("request_id"), "data": res_data})
         except Exception as exc:
             response_queue.put(
                 {
@@ -93,66 +109,145 @@ def _worker_loop(request_queue: mp.Queue, response_queue: mp.Queue) -> None:
 
 
 class SupervisedWorkerManager:
-    """Manages a single long-lived supervised worker process with IPC queues and timeout termination."""
+    """Manages a single long-lived supervised worker process with IPC queues, serialized caller access, and timeout termination.
 
-    def __init__(self) -> None:
+    Startup and request deadlines are decoupled: the worker signals ``{"event": "ready"}``
+    once initialization completes (or ``{"event": "init_error", ...}`` on failure). The
+    manager waits up to ``startup_timeout`` seconds for that signal; only afterwards does
+    the per-request ``timeout_seconds`` deadline apply.
+    """
+
+    def __init__(
+        self,
+        worker_target: Callable[[mp.Queue, mp.Queue], None] = _worker_loop,
+        startup_timeout: float = 120.0,
+    ) -> None:
+        self.worker_target = worker_target
+        self.startup_timeout = startup_timeout
         self.ctx = mp.get_context("spawn")
         self.request_queue: mp.Queue = self.ctx.Queue(maxsize=50)
         self.response_queue: mp.Queue = self.ctx.Queue(maxsize=50)
         self.process: mp.Process | None = None
+        self._ready = False
+        self._execute_lock = threading.Lock()
         self._ensure_worker()
 
-    def _ensure_worker(self) -> None:
-        if self.process is None or not self.process.is_alive():
-            self.process = self.ctx.Process(
-                target=_worker_loop,
-                args=(self.request_queue, self.response_queue),
-                daemon=True,
-            )
-            self.process.start()
-
-    def restart_worker(self) -> None:
-        """Force terminate worker, discard queues, and spawn fresh worker."""
+    def _terminate_process(self) -> None:
+        """Terminate the current worker process (if any) and wait for it to die."""
         if self.process and self.process.is_alive():
+            try:
+                self.request_queue.put_nowait("STOP")
+            except Exception:
+                pass
             self.process.terminate()
             self.process.join(timeout=0.5)
             if self.process.is_alive():
                 self.process.kill()
                 self.process.join(timeout=0.5)
 
-        self.request_queue.close()
-        self.response_queue.close()
+    def _ensure_worker(self) -> None:
+        """Spawn a worker if needed and block until it signals READY.
+
+        Raises:
+            WorkerInitError: if the worker reports an initialization failure, sends an
+                unexpected startup message, or fails to signal READY within
+                ``startup_timeout`` seconds.
+        """
+        if self.process is not None and self.process.is_alive() and self._ready:
+            return
+
+        self._terminate_process()
+        self.process = self.ctx.Process(
+            target=self.worker_target,
+            args=(self.request_queue, self.response_queue),
+            daemon=True,
+        )
+        self.process.start() # type: ignore
+
+        try:
+            msg = self.response_queue.get(timeout=self.startup_timeout)
+        except queue.Empty:
+            self._terminate_process()
+            self.process = None
+            raise WorkerInitError(
+                f"Worker failed to signal READY within {self.startup_timeout} seconds"
+            ) from None
+
+        if not isinstance(msg, dict) or msg.get("event") != "ready":
+            self._terminate_process()
+            self.process = None
+            if isinstance(msg, dict) and msg.get("event") == "init_error":
+                details = msg.get("details") or "worker initialization failed"
+                raise WorkerInitError(details)
+            raise WorkerInitError(f"Unexpected worker startup message: {msg!r}")
+
+        self._ready = True
+
+    def stop_worker(self) -> None:
+        """Explicitly shut down worker process and clean up IPC queues to release Chroma storage descriptors."""
+        with self._execute_lock:
+            self._terminate_process()
+
+            try:
+                self.request_queue.close()
+                self.response_queue.close()
+            except Exception:
+                pass
+
+            # Recreate queues so the manager remains usable after a stop.
+            # Without this, a subsequent execute_request() would put/get on closed queues.
+            self.request_queue = self.ctx.Queue(maxsize=50)
+            self.response_queue = self.ctx.Queue(maxsize=50)
+            self.process = None
+            self._ready = False
+
+    def restart_worker(self) -> None:
+        """Force terminate worker, discard queues, and spawn fresh worker."""
+        self._terminate_process()
+
+        try:
+            self.request_queue.close()
+            self.response_queue.close()
+        except Exception:
+            pass
+
         self.request_queue = self.ctx.Queue(maxsize=50)
         self.response_queue = self.ctx.Queue(maxsize=50)
         self.process = None
+        self._ready = False
         self._ensure_worker()
 
     def execute_request(
         self, action: str, params: dict[str, Any], timeout_seconds: float = 15.0
     ) -> dict[str, Any]:
-        self._ensure_worker()
-        req_id = str(uuid.uuid4())
-        payload = {"request_id": req_id, "action": action, "params": params}
+        with self._execute_lock:
+            try:
+                self._ensure_worker()
+            except WorkerInitError as exc:
+                return {"error": "WorkerInitError", "details": str(exc), "matches": []}
 
-        try:
-            self.request_queue.put(payload, timeout=2.0)
-        except queue.Full:
-            return {"error": "RequestQueueFull", "matches": []}
+            req_id = str(uuid.uuid4())
+            payload = {"request_id": req_id, "action": action, "params": params}
 
-        try:
-            res = self.response_queue.get(timeout=timeout_seconds)
-            if res.get("request_id") != req_id and "error" not in res:
+            try:
+                self.request_queue.put(payload, timeout=2.0)
+            except queue.Full:
+                return {"error": "RequestQueueFull", "matches": []}
+
+            try:
+                res = self.response_queue.get(timeout=timeout_seconds)
+                if res.get("request_id") != req_id and "error" not in res:
+                    self.restart_worker()
+                    return {"error": "RequestIDMismatch", "matches": []}
+                if "error" in res and res["error"] is not None and res["error"] != "ready":
+                    return {"error": res["error"], "matches": []}
+                return res.get("data") if isinstance(res, dict) and "data" in res else res
+            except queue.Empty:
                 self.restart_worker()
-                return {"error": "RequestIDMismatch", "matches": []}
-            if "error" in res and res["error"] is not None and res["error"] != "ready":
-                return {"error": res["error"], "matches": []}
-            return res.get("data") if isinstance(res, dict) and "data" in res else res
-        except queue.Empty:
-            self.restart_worker()
-            return {
-                "error": f"Search timed out after {timeout_seconds} seconds",
-                "matches": [],
-            }
+                return {
+                    "error": f"Search timed out after {timeout_seconds} seconds",
+                    "matches": [],
+                }
 
 
 _worker_manager: SupervisedWorkerManager | None = None
@@ -163,6 +258,14 @@ def get_worker_manager() -> SupervisedWorkerManager:
     if _worker_manager is None:
         _worker_manager = SupervisedWorkerManager()
     return _worker_manager
+
+
+def shutdown_worker() -> None:
+    """Maintenance mode: shut down worker process and close Chroma clients to allow lifecycle operations."""
+    global _worker_manager
+    if _worker_manager is not None:
+        _worker_manager.stop_worker()
+        _worker_manager = None
 
 
 @mcp.tool()

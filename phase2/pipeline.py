@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import cast, Literal, Any, Any
 
 from .config import PROVISIONAL_MIN_SIMILARITY
 from .filtering import ActionabilityPolicy
@@ -171,7 +171,7 @@ def evaluate_envelope(
             extra={"incident_id": event.incident_id, "status": status},
         )
         return Phase2Result(
-            status=status,
+            status=cast(Literal['SUCCEEDED', 'SKIPPED', 'QUARANTINED', 'FAILED'], status),
             event_id=_stable_id(envelope.event_id, "phase2-result", prefix="evt_"),
             source_event_id=envelope.event_id,
             run_id=envelope.run_id,
@@ -259,6 +259,24 @@ def process_dataset(
     return report, outputs
 
 
+def process_phase1_dataset(
+    raw_dataset: dict[str, Any],
+    memory: IncidentMemory,
+    *,
+    top_k: int = 5,
+    min_similarity: float = PROVISIONAL_MIN_SIMILARITY,
+    policy: ActionabilityPolicy | None = None,
+) -> Phase2BatchOutput:
+    report, results = process_dataset(
+        raw_dataset, memory, top_k=top_k, min_similarity=min_similarity, policy=policy
+    )
+    return Phase2BatchOutput(
+        source_generated_at=report.dataset_generated_at,
+        index_report=report,
+        incidents=results,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Filter and enrich a Phase 1 dataset")
     parser.add_argument(
@@ -272,23 +290,18 @@ def main() -> None:
     args = parser.parse_args()
 
     raw_dataset = json.loads(Path(args.dataset).read_text(encoding="utf-8"))
-    report, results = process_dataset(
+    payload = process_phase1_dataset(
         raw_dataset,
         IncidentMemory(),
         top_k=args.top_k,
         min_similarity=args.min_similarity,
-    )
-    payload = Phase2BatchOutput(
-        source_generated_at=report.dataset_generated_at,
-        index_report=report,
-        incidents=results,
     )
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_suffix(output_path.suffix + ".tmp")
     temporary.write_text(payload.model_dump_json(indent=2), encoding="utf-8")
     temporary.replace(output_path)
-    print(report.model_dump_json(indent=2))
+    print(payload.index_report.model_dump_json(indent=2))
 
 
 if __name__ == "__main__":

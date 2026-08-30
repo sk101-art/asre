@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 
 from .models import ActionabilityAssessment, Phase1Incident
+from typing import cast, Literal
 
 _ERROR_TERMS = re.compile(
     r"\b(error|exception|failed|failure|timeout|refused|unavailable|"
@@ -137,7 +138,7 @@ class ActionabilityPolicy:
             else "score_below_threshold"
         )
         return ActionabilityAssessment(
-            decision=decision,
+            decision=cast(Literal['ACTIONABLE', 'NON_ACTIONABLE', 'QUARANTINED'], decision),
             score=score,
             threshold=self.threshold,
             reasons=reasons,

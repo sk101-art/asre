@@ -1,40 +1,253 @@
-"""Unit tests for FastMCP supervised worker pool, request_id correlation, and process timeout termination."""
+"""Deterministic unit tests for the FastMCP supervised worker manager.
+
+Uses lightweight, spawn-compatible fake workers (no real embedding model or
+Chroma store). The real model/Chroma worker is exercised separately in
+tests/test_mcp_worker_runtime.py (marked ``runtime``).
+"""
 
 from __future__ import annotations
 
+import concurrent.futures
 import time
 import unittest
+from types import SimpleNamespace
 
-from fastmcp_server import get_worker_manager, phase2_health
+from fastmcp_server import (SupervisedWorkerManager, WorkerInitError,
+                            handle_worker_request)
 
 
-class TestMCPTimeout(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.manager = get_worker_manager()
-        # Warmup worker process initialization with generous timeout for initial model load
-        cls.manager.execute_request("health", {}, timeout_seconds=45.0)
+# ---------------------------------------------------------------------------
+# Spawn-compatible fake workers (top-level so multiprocessing can pickle them)
+# ---------------------------------------------------------------------------
 
-    def test_mcp_health_returns_ready(self):
-        res = phase2_health()
-        self.assertEqual(res.get("status"), "ready")
 
-    def test_mcp_execute_normal_request(self):
+def healthy_fake_worker(request_queue, response_queue):
+    """Signals READY, then answers health/echo requests with matching request IDs."""
+    response_queue.put({"event": "ready"})
+    while True:
+        req = request_queue.get()
+        if req is None or req == "STOP":
+            break
+        action = req.get("action")
+        if action == "health":
+            response_queue.put(
+                {"request_id": req.get("request_id"), "data": {"status": "ready", "records": 0}}
+            )
+        elif action == "echo":
+            response_queue.put(
+                {
+                    "request_id": req.get("request_id"),
+                    "data": {"echo": req.get("params", {}).get("value")},
+                }
+            )
+        else:
+            response_queue.put(
+                {"request_id": req.get("request_id"), "data": {"error": f"Unknown action: {action}"}}
+            )
+
+
+def hanging_fake_worker(request_queue, response_queue):
+    """Signals READY, then genuinely blocks forever on the 'block' action."""
+    response_queue.put({"event": "ready"})
+    while True:
+        req = request_queue.get()
+        if req is None or req == "STOP":
+            break
+        if req.get("action") == "block":
+            time.sleep(86400)  # genuine block: never responds
+        else:
+            response_queue.put(
+                {"request_id": req.get("request_id"), "data": {"status": "ready", "records": 0}}
+            )
+
+
+def mismatched_response_worker(request_queue, response_queue):
+    """Signals READY, then answers every request with a wrong request ID."""
+    response_queue.put({"event": "ready"})
+    while True:
+        req = request_queue.get()
+        if req is None or req == "STOP":
+            break
+        response_queue.put({"request_id": "wrong-id", "data": {"status": "ready"}})
+
+
+def failing_init_worker(request_queue, response_queue):
+    """Reports a structured initialization failure instead of READY."""
+    response_queue.put(
+        {"event": "init_error", "error": "WorkerInitError", "details": "model load failed"}
+    )
+
+
+# ---------------------------------------------------------------------------
+# In-process unit tests for the pure request handler
+# ---------------------------------------------------------------------------
+
+
+class FakeMemory:
+    collection_name = "fake_collection"
+
+    @property
+    def collection(self):
+        return SimpleNamespace(count=lambda: 7)
+
+    def find_exact(self, target_service, log_template):
+        return []
+
+    def search(self, error_log, **kwargs):
+        return []
+
+
+class TestHandleWorkerRequest(unittest.TestCase):
+    """Unit-test the pure request handler directly in the parent process."""
+
+    def test_health(self):
+        res = handle_worker_request(FakeMemory(), {"action": "health", "params": {}})
+        self.assertEqual(res["status"], "ready")
+        self.assertEqual(res["collection"], "fake_collection")
+        self.assertEqual(res["records"], 7)
+
+    def test_unknown_action(self):
+        res = handle_worker_request(FakeMemory(), {"action": "nope", "params": {}})
+        self.assertIn("Unknown action", res["error"])
+
+    def test_search_passes_params(self):
+        captured = {}
+
+        class SpyMemory(FakeMemory):
+            def search(self, error_log, **kwargs):
+                captured["error_log"] = error_log
+                captured.update(kwargs)
+                return []
+
+        handle_worker_request(
+            SpyMemory(),
+            {
+                "action": "search",
+                "params": {
+                    "error_log": "boom",
+                    "target_service": "svc",
+                    "top_k": 3,
+                    "min_similarity": 0.9,
+                },
+            },
+        )
+        self.assertEqual(captured["error_log"], "boom")
+        self.assertEqual(captured["target_service"], "svc")
+        self.assertEqual(captured["top_k"], 3)
+        self.assertEqual(captured["min_similarity"], 0.9)
+
+    def test_find_exact_passes_params(self):
+        captured = {}
+
+        class SpyMemory(FakeMemory):
+            def find_exact(self, target_service, log_template):
+                captured["target_service"] = target_service
+                captured["log_template"] = log_template
+                return []
+
+        handle_worker_request(
+            SpyMemory(),
+            {"action": "find_exact", "params": {"target_service": "svc", "log_template": "tpl"}},
+        )
+        self.assertEqual(captured["target_service"], "svc")
+        self.assertEqual(captured["log_template"], "tpl")
+
+
+# ---------------------------------------------------------------------------
+# Manager behavior tests using fake workers
+# ---------------------------------------------------------------------------
+
+
+class TestSupervisedWorkerManager(unittest.TestCase):
+    def setUp(self):
+        self.manager = SupervisedWorkerManager(
+            worker_target=healthy_fake_worker, startup_timeout=10.0
+        )
+
+    def tearDown(self):
+        self.manager.stop_worker()
+
+    def test_health_returns_ready(self):
         res = self.manager.execute_request("health", {}, timeout_seconds=15.0)
         self.assertEqual(res.get("status"), "ready")
 
-    def test_mcp_worker_restart_on_hung_request(self):
-        t0 = time.time()
-        res = self.manager.execute_request(
-            "unknown_hung_action", {}, timeout_seconds=1.0
+    def test_concurrent_requests_serialized_with_matching_ids(self):
+        def call(_):
+            return self.manager.execute_request("health", {}, timeout_seconds=30.0)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(call, range(4)))
+        self.assertEqual(len(results), 4)
+        for res in results:
+            self.assertEqual(res.get("status"), "ready")
+
+    def test_timeout_terminates_and_restarts_worker(self):
+        # Use a worker that genuinely blocks on the "block" action so the
+        # per-request timeout actually fires (healthy_fake_worker would answer
+        # instantly with "Unknown action: block" and never time out).
+        manager = SupervisedWorkerManager(
+            worker_target=hanging_fake_worker, startup_timeout=10.0
         )
-        t1 = time.time()
+        try:
+            old_process = manager.process
+            self.assertIsNotNone(old_process)
+            old_pid = old_process.pid
 
-        self.assertLess(t1 - t0, 4.0)
+            t0 = time.time()
+            res = manager.execute_request("block", {}, timeout_seconds=1.0)
+            t1 = time.time()
 
-        # Allow worker process restart and model load
-        res2 = self.manager.execute_request("health", {}, timeout_seconds=45.0)
-        self.assertEqual(res2.get("status"), "ready")
+            # Timed-out call returns promptly (inline restart spawns a fresh
+            # worker; on Windows that carries ~2-3s of spawn overhead, so we
+            # allow a generous bound well under the 86400s the worker blocks).
+            self.assertLess(t1 - t0, 8.0)
+            self.assertIn("timed out", res.get("error", "").lower())
+
+            # Old worker PID is dead
+            old_process.join(timeout=2.0)
+            self.assertFalse(old_process.is_alive())
+
+            # Replacement worker has a different PID
+            new_process = manager.process
+            self.assertIsNotNone(new_process)
+            self.assertNotEqual(old_pid, new_process.pid)
+
+            # Following health request succeeds on the replacement
+            res2 = manager.execute_request("health", {}, timeout_seconds=15.0)
+            self.assertEqual(res2.get("status"), "ready")
+        finally:
+            manager.stop_worker()
+
+
+class TestWorkerFailureModes(unittest.TestCase):
+    def test_mismatched_response_id_triggers_restart(self):
+        manager = SupervisedWorkerManager(
+            worker_target=mismatched_response_worker, startup_timeout=10.0
+        )
+        try:
+            old_pid = manager.process.pid
+            res = manager.execute_request("health", {}, timeout_seconds=15.0)
+            self.assertIn("RequestIDMismatch", res.get("error", ""))
+            self.assertNotEqual(old_pid, manager.process.pid)
+        finally:
+            manager.stop_worker()
+
+    def test_worker_init_error_raises_from_constructor(self):
+        with self.assertRaises(WorkerInitError):
+            SupervisedWorkerManager(worker_target=failing_init_worker, startup_timeout=10.0)
+
+    def test_execute_request_returns_structured_init_error(self):
+        manager = SupervisedWorkerManager(
+            worker_target=healthy_fake_worker, startup_timeout=10.0
+        )
+        try:
+            manager.stop_worker()
+            manager.worker_target = failing_init_worker
+            res = manager.execute_request("health", {}, timeout_seconds=15.0)
+            self.assertEqual(res.get("error"), "WorkerInitError")
+            self.assertIn("model load failed", res.get("details", ""))
+        finally:
+            manager.stop_worker()
 
 
 if __name__ == "__main__":
