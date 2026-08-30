@@ -2,11 +2,9 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
 
 def test_chaos_scenarios_uses_file_lock_and_os_replace():
-    utils_path = os.path.join(os.path.dirname(__file__), "..", "utils.py")
+    utils_path = os.path.join(os.path.dirname(__file__), "..", "..", "utils.py")
     with open(utils_path, "r", encoding="utf-8") as f:
         content = f.read()
 
@@ -17,7 +15,7 @@ def test_chaos_scenarios_uses_file_lock_and_os_replace():
 
 def test_utils_atomic_write_uses_os_replace_and_fsync():
     # FIX C4: fsync and atomic replacement
-    utils_path = os.path.join(os.path.dirname(__file__), "..", "utils.py")
+    utils_path = os.path.join(os.path.dirname(__file__), "..", "..", "utils.py")
     with open(utils_path, "r", encoding="utf-8") as f:
         content = f.read()
 
@@ -28,7 +26,7 @@ def test_utils_atomic_write_uses_os_replace_and_fsync():
 
 def test_file_lock_never_removes_lock_file():
     # FIX C3: No os.remove inside file_lock_context
-    utils_path = os.path.join(os.path.dirname(__file__), "..", "utils.py")
+    utils_path = os.path.join(os.path.dirname(__file__), "..", "..", "utils.py")
     with open(utils_path, "r", encoding="utf-8") as f:
         content = f.read()
 
@@ -44,7 +42,7 @@ def test_file_lock_never_removes_lock_file():
 def test_no_module_level_miner_in_phase1_processor():
     # FIX C5: No module-level TemplateMiner instantiation
     processor_path = os.path.join(
-        os.path.dirname(__file__), "..", "phase1_processor.py"
+        os.path.dirname(__file__), "..", "..", "phase1_processor.py"
     )
     with open(processor_path, "r", encoding="utf-8") as f:
         lines = f.readlines()
@@ -56,7 +54,7 @@ def test_no_module_level_miner_in_phase1_processor():
 
 def test_shared_chaos_correlation_in_utils():
     # FIX M3: Shared correlate_chaos_event
-    utils_path = os.path.join(os.path.dirname(__file__), "..", "utils.py")
+    utils_path = os.path.join(os.path.dirname(__file__), "..", "..", "utils.py")
     with open(utils_path, "r", encoding="utf-8") as f:
         content = f.read()
     assert "def correlate_chaos_event(" in content

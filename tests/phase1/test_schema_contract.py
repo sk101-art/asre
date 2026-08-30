@@ -2,14 +2,12 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
 from phase1_schema import UnifiedMasterDataset
 
 
 def test_frozen_fixture_contract():
     fixture_path = os.path.join(
-        os.path.dirname(__file__), "fixtures", "unified_master_dataset_sample.json"
+        os.path.dirname(__file__), "..", "fixtures", "unified_master_dataset_sample.json"
     )
     with open(fixture_path, "r", encoding="utf-8") as f:
         data = json.load(f)
@@ -25,7 +23,7 @@ def test_frozen_fixture_contract():
 
 def test_live_master_dataset_contract_if_exists():
     live_path = os.path.join(
-        os.path.dirname(__file__), "..", "frontend_data", "unified_master_dataset.json"
+        os.path.dirname(__file__), "..", "..", "frontend_data", "unified_master_dataset.json"
     )
     if os.path.exists(live_path):
         with open(live_path, "r", encoding="utf-8") as f:

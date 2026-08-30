@@ -14,7 +14,7 @@ from phase2.models import Phase2BatchOutput
 
 from tests.phase2_test_support import FakeEmbedder
 
-GOLDEN_DATASET_PATH = Path(__file__).parent / "fixtures" / "golden_phase1_dataset.json"
+GOLDEN_DATASET_PATH = Path(__file__).parent.parent / "fixtures" / "golden_phase1_dataset.json"
 
 
 class TestPhase2EndToEnd(unittest.TestCase):

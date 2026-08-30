@@ -46,7 +46,7 @@ jobs:
       - name: Run Non-Runtime Tests & Enforce Coverage
         run: |
           mkdir -p artifacts/phase2_validation
-          python -m pytest -m "not runtime" \
+          python -m pytest tests/phase2/ -m "not runtime" \
             --cov=phase2 \
             --cov-report=term-missing \
             --cov-report=json:artifacts/phase2_validation/coverage.json \
@@ -88,7 +88,7 @@ jobs:
 
       - name: Run Real Model/Chroma Worker Runtime Test
         run: |
-          python -m pytest -m runtime tests/test_mcp_worker_runtime.py -v
+          python -m pytest -m runtime tests/phase2/test_mcp_worker_runtime.py -v
 
   phase1-regression:
     name: Phase 1 Regression & Drain3 compatibility
@@ -116,7 +116,8 @@ jobs:
 
       - name: Run Phase 1 Tests & Original Drain3 Probes
         run: |
-          python -m pytest -v
+          python -m pytest tests/phase1/ -v
+          python tools/drain3_behavior_probe.py --verify
 
   benchmark:
     name: Controlled Performance & High-Load Benchmark

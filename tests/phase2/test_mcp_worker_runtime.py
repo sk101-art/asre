@@ -3,9 +3,7 @@
 Marked ``runtime`` so the deterministic/coverage CI job excludes it:
 
     pytest -m "not runtime" --cov=phase2 --cov-fail-under=90
-    pytest -m runtime tests/test_mcp_worker_runtime.py -v
 """
-
 from __future__ import annotations
 
 import pytest

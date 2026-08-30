@@ -8,6 +8,7 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import queue
+import sys
 import threading
 import traceback
 import uuid
@@ -143,8 +144,8 @@ class SupervisedWorkerManager:
         try:
             self.persist_dir.parent.mkdir(parents=True, exist_ok=True)
             self.lease_path.write_text(json.dumps(lease_data, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"Failed to create database lease file: {exc}") from exc
 
         with self._execute_lock:
             self._start_worker_locked()
@@ -276,6 +277,12 @@ class SupervisedWorkerManager:
 
 
 _worker_manager: SupervisedWorkerManager | None = None
+
+if mp.current_process().name == "MainProcess" and "pytest" not in sys.modules:
+    try:
+        _worker_manager = SupervisedWorkerManager()
+    except Exception as exc:
+        raise RuntimeError(f"Server startup failed: {exc}") from exc
 
 
 def get_worker_manager() -> SupervisedWorkerManager:

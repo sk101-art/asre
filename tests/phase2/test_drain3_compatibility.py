@@ -12,7 +12,7 @@ from tools.drain3_behavior_probe import run_probe
 class TestDrain3Compatibility(unittest.TestCase):
     def test_drain3_behavioral_baseline_compatibility(self):
         """Verify candidate Drain3 behavior matches the committed behavior baseline."""
-        baseline_path = Path(__file__).parent / "fixtures" / "drain3_behavior_baseline.json"
+        baseline_path = Path(__file__).parent.parent / "fixtures" / "drain3_behavior_baseline.json"
         self.assertTrue(baseline_path.exists(), f"Missing baseline fixture: {baseline_path}")
 
         baseline_data = json.loads(baseline_path.read_text(encoding="utf-8"))

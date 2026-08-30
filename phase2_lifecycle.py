@@ -45,7 +45,7 @@ def get_lease_path(persist_dir: Path) -> Path:
 
 
 def is_service_active(persist_dir: Path) -> bool:
-    """Check if the Phase 2 service is active by checking the lease file and checking active local PIDs."""
+    """Check if the Phase 2 service is active. Fails closed on error/malformed lease."""
     lease_path = get_lease_path(persist_dir)
     if not lease_path.exists():
         return False
@@ -53,6 +53,16 @@ def is_service_active(persist_dir: Path) -> bool:
         data = json.loads(lease_path.read_text(encoding="utf-8"))
         lease_hostname = data.get("hostname")
         lease_pid = data.get("pid")
+        lease_dir = data.get("persist_dir")
+
+        # Validate types
+        if not isinstance(lease_pid, int):
+            return True
+        if not isinstance(lease_hostname, str) or not lease_hostname:
+            return True
+        if not isinstance(lease_dir, str) or not lease_dir:
+            return True
+
         if lease_hostname == socket.gethostname():
             if psutil.pid_exists(lease_pid):
                 return True
@@ -63,8 +73,8 @@ def is_service_active(persist_dir: Path) -> bool:
             # Different host: assume active to never silently override an active service
             return True
     except Exception:
-        pass
-    return False
+        # Fail closed on any read/parse error
+        return True
 
 
 def backup_database(
@@ -82,11 +92,12 @@ def backup_database(
         print(f"Error: Source directory {source} does not exist.")
         return None
 
+    # Resolve backup destination path (defaulting to BACKUP_DIR / backup_YYYYMMDD_HHMMSS_ffffff)
+    b_dir = Path(dest_dir or BACKUP_DIR).resolve()
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    default_dest = BACKUP_DIR / f"backup_{timestamp}"
-    target = Path(dest_dir or default_dest).resolve()
+    target = b_dir / f"backup_{timestamp}"
 
-    if target.exists() or target.is_relative_to(source):
+    if target.exists() or not b_dir.parent.exists():
         print(f"Error: Invalid or existing backup destination: {target}")
         return None
 
@@ -96,6 +107,11 @@ def backup_database(
 
     print(f"Acquiring lock for backup on {source}...")
     with StoreLock(persist_dir=source, timeout=5.0):
+        # Recheck lease after acquiring store lock
+        if is_service_active(source):
+            print("Error: The Phase 2 MCP service is active (detected after lock acquisition).")
+            return None
+
         # Open store to extract record counts and collection details
         memory = IncidentMemory(persist_dir=source)
         record_count = int(memory.collection.count())
@@ -103,9 +119,10 @@ def backup_database(
         memory.close()
         gc.collect()
 
-        staged_target = target.parent / f"{target.name}_staged"
+        import uuid
+        staged_target = target.parent / f"{target.name}_staged_{uuid.uuid4().hex}"
         if staged_target.exists():
-            shutil.rmtree(staged_target)
+            raise FileExistsError(f"Staging collision detected for {staged_target}")
         staged_target.mkdir(parents=True, exist_ok=True)
 
         # Copy database files to staged directory
@@ -198,7 +215,14 @@ def restore_database(
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     
     with StoreLock(persist_dir=target, timeout=5.0):
-        staged = target.parent / f"{target.name}_staged_{timestamp}"
+        if is_service_active(target):
+            print("Error: The Phase 2 MCP service is active (detected after lock acquisition).")
+            return False
+
+        import uuid
+        staged = target.parent / f"{target.name}_staged_{timestamp}_{uuid.uuid4().hex}"
+        if staged.exists():
+            raise FileExistsError(f"Staging collision detected for {staged}")
         staged.mkdir(parents=True, exist_ok=True)
 
         for item in b_path.iterdir():
@@ -298,6 +322,9 @@ def reset_database(
 
     # Acquire lock and hold it through the complete reset
     with StoreLock(persist_dir=directory, timeout=5.0):
+        if is_service_active(directory):
+            print("Error: The Phase 2 MCP service is active (detected after lock acquisition).")
+            return False
         gc.collect()
 
         has_original = directory.exists()

@@ -12,11 +12,13 @@ from pathlib import Path
 try:
     from drain3 import TemplateMiner
     from drain3.template_miner_config import TemplateMinerConfig
-    import drain3
-    DRAIN3_VERSION = getattr(drain3, "__version__", "unknown")
-except ImportError:
-    print("Error: drain3 package not installed.")
-    sys.exit(1)
+    import importlib.metadata
+    try:
+        DRAIN3_VERSION = importlib.metadata.version("drain3")
+    except Exception:
+        DRAIN3_VERSION = importlib.metadata.version("drain3-improved")
+except Exception:
+    DRAIN3_VERSION = "unknown"
 
 INPUT_MESSAGES = [
     "Connection refused to redis-cache:6379",

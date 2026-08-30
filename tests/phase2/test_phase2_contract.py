@@ -10,7 +10,7 @@ from phase2.pipeline import process_dataset
 from tests.phase2_test_support import (FakeCollection, FakeEmbedder,
                                        sample_dataset)
 
-FIXTURE = Path(__file__).parent / "fixtures" / "unified_master_dataset_sample.json"
+FIXTURE = Path(__file__).parent.parent / "fixtures" / "unified_master_dataset_sample.json"
 
 
 def load_fixture():
