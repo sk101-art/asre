@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import atexit
+import json
 import multiprocessing as mp
 import os
+from pathlib import Path
 import queue
 import threading
-import time
 import traceback
 import uuid
 from typing import Any, Callable
@@ -61,10 +63,6 @@ def handle_worker_request(memory: Any, request: dict[str, Any]) -> dict[str, Any
             "collection": memory.collection_name,
             "records": int(memory.collection.count()),
         }
-    if action == "test_sleep":
-        duration = float(params.get("duration", 5.0))
-        time.sleep(duration)
-        return {"status": "slept", "duration": duration}
     return {"error": f"Unknown action: {action}"}
 
 
@@ -122,17 +120,36 @@ class SupervisedWorkerManager:
         worker_target: Callable[[mp.Queue, mp.Queue], None] = _worker_loop,
         startup_timeout: float = 120.0,
     ) -> None:
+        import socket
+        import datetime
+        from phase2.config import DEFAULT_CHROMA_DIR
         self.worker_target = worker_target
         self.startup_timeout = startup_timeout
         self.ctx = mp.get_context("spawn")
         self.request_queue: mp.Queue = self.ctx.Queue(maxsize=50)
         self.response_queue: mp.Queue = self.ctx.Queue(maxsize=50)
-        self.process: mp.Process | None = None
+        self.process: Any = None
         self._ready = False
         self._execute_lock = threading.Lock()
-        self._ensure_worker()
+        self.persist_dir = Path(DEFAULT_CHROMA_DIR).resolve()
+        self.lease_path = self.persist_dir.parent / f".{self.persist_dir.name}_lease.json"
+        
+        lease_data = {
+            "pid": os.getpid(),
+            "hostname": socket.gethostname(),
+            "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "persist_dir": str(self.persist_dir),
+        }
+        try:
+            self.persist_dir.parent.mkdir(parents=True, exist_ok=True)
+            self.lease_path.write_text(json.dumps(lease_data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
 
-    def _terminate_process(self) -> None:
+        with self._execute_lock:
+            self._start_worker_locked()
+
+    def _terminate_worker_locked(self) -> None:
         """Terminate the current worker process (if any) and wait for it to die."""
         if self.process and self.process.is_alive():
             try:
@@ -145,18 +162,32 @@ class SupervisedWorkerManager:
                 self.process.kill()
                 self.process.join(timeout=0.5)
 
-    def _ensure_worker(self) -> None:
-        """Spawn a worker if needed and block until it signals READY.
+    def _reset_ipc_locked(self) -> None:
+        """Close queues, joining threads where supported, and recreate fresh queues."""
+        try:
+            self.request_queue.close()
+            self.request_queue.join_thread()
+        except Exception:
+            pass
+        try:
+            self.response_queue.close()
+            self.response_queue.join_thread()
+        except Exception:
+            pass
+        self.request_queue = self.ctx.Queue(maxsize=50)
+        self.response_queue = self.ctx.Queue(maxsize=50)
 
-        Raises:
-            WorkerInitError: if the worker reports an initialization failure, sends an
-                unexpected startup message, or fails to signal READY within
-                ``startup_timeout`` seconds.
-        """
+    def _mark_worker_stopped_locked(self) -> None:
+        """Mark worker status as not ready and process as None."""
+        self._ready = False
+        self.process = None
+
+    def _start_worker_locked(self) -> None:
+        """Spawn the process and wait for READY event."""
         if self.process is not None and self.process.is_alive() and self._ready:
             return
 
-        self._terminate_process()
+        self._terminate_worker_locked()
         self.process = self.ctx.Process(
             target=self.worker_target,
             args=(self.request_queue, self.response_queue),
@@ -167,15 +198,15 @@ class SupervisedWorkerManager:
         try:
             msg = self.response_queue.get(timeout=self.startup_timeout)
         except queue.Empty:
-            self._terminate_process()
-            self.process = None
+            self._terminate_worker_locked()
+            self._mark_worker_stopped_locked()
             raise WorkerInitError(
                 f"Worker failed to signal READY within {self.startup_timeout} seconds"
             ) from None
 
         if not isinstance(msg, dict) or msg.get("event") != "ready":
-            self._terminate_process()
-            self.process = None
+            self._terminate_worker_locked()
+            self._mark_worker_stopped_locked()
             if isinstance(msg, dict) and msg.get("event") == "init_error":
                 details = msg.get("details") or "worker initialization failed"
                 raise WorkerInitError(details)
@@ -186,43 +217,31 @@ class SupervisedWorkerManager:
     def stop_worker(self) -> None:
         """Explicitly shut down worker process and clean up IPC queues to release Chroma storage descriptors."""
         with self._execute_lock:
-            self._terminate_process()
-
+            self._terminate_worker_locked()
+            self._reset_ipc_locked()
+            self._mark_worker_stopped_locked()
             try:
-                self.request_queue.close()
-                self.response_queue.close()
+                if hasattr(self, "lease_path") and self.lease_path.exists():
+                    self.lease_path.unlink()
             except Exception:
                 pass
 
-            # Recreate queues so the manager remains usable after a stop.
-            # Without this, a subsequent execute_request() would put/get on closed queues.
-            self.request_queue = self.ctx.Queue(maxsize=50)
-            self.response_queue = self.ctx.Queue(maxsize=50)
-            self.process = None
-            self._ready = False
-
     def restart_worker(self) -> None:
-        """Force terminate worker, discard queues, and spawn fresh worker."""
-        self._terminate_process()
+        """Force terminate worker, discard queues, and mark as not ready.
 
-        try:
-            self.request_queue.close()
-            self.response_queue.close()
-        except Exception:
-            pass
-
-        self.request_queue = self.ctx.Queue(maxsize=50)
-        self.response_queue = self.ctx.Queue(maxsize=50)
-        self.process = None
-        self._ready = False
-        self._ensure_worker()
+        Does NOT immediately load the replacement model (lazy initialization on next request).
+        """
+        with self._execute_lock:
+            self._terminate_worker_locked()
+            self._reset_ipc_locked()
+            self._mark_worker_stopped_locked()
 
     def execute_request(
         self, action: str, params: dict[str, Any], timeout_seconds: float = 15.0
     ) -> dict[str, Any]:
         with self._execute_lock:
             try:
-                self._ensure_worker()
+                self._start_worker_locked()
             except WorkerInitError as exc:
                 return {"error": "WorkerInitError", "details": str(exc), "matches": []}
 
@@ -237,13 +256,19 @@ class SupervisedWorkerManager:
             try:
                 res = self.response_queue.get(timeout=timeout_seconds)
                 if res.get("request_id") != req_id and "error" not in res:
-                    self.restart_worker()
+                    # Request ID mismatch: stop immediately and mark for lazy restart
+                    self._terminate_worker_locked()
+                    self._reset_ipc_locked()
+                    self._mark_worker_stopped_locked()
                     return {"error": "RequestIDMismatch", "matches": []}
                 if "error" in res and res["error"] is not None and res["error"] != "ready":
                     return {"error": res["error"], "matches": []}
                 return res.get("data") if isinstance(res, dict) and "data" in res else res
             except queue.Empty:
-                self.restart_worker()
+                # Timeout: terminate immediately, clear IPC, mark stopped, return immediately without loading replacement
+                self._terminate_worker_locked()
+                self._reset_ipc_locked()
+                self._mark_worker_stopped_locked()
                 return {
                     "error": f"Search timed out after {timeout_seconds} seconds",
                     "matches": [],
@@ -266,6 +291,9 @@ def shutdown_worker() -> None:
     if _worker_manager is not None:
         _worker_manager.stop_worker()
         _worker_manager = None
+
+
+atexit.register(shutdown_worker)
 
 
 @mcp.tool()

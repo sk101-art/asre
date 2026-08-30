@@ -6,15 +6,19 @@ Production quality certification remains BLOCKED until human-reviewed ground tru
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import tempfile
 from pathlib import Path
+from uuid import uuid4
+from typing import Any
 
-from phase2.config import VALIDATION_ARTIFACTS_DIR
+from phase2.config import VALIDATION_ARTIFACTS_DIR, DEFAULT_EMBED_MODEL
 from phase2.memory import IncidentMemory
 
 # Synthetic evaluation cases (positive matching and negative distraction cases)
-EVAL_CASES = [
+EVAL_CASES: list[dict[str, Any]] = [
     {
         "query": "Database connection pool exhausted under high traffic load",
         "target_service": "payment-service",
@@ -70,20 +74,28 @@ def calculate_ndcg(rank: int | None) -> float:
     return 1.0 / math.log2(rank + 1) if rank is not None else 0.0
 
 
-def run_evaluation(memory: IncidentMemory, thresholds: list[float] | None = None) -> dict:
+def run_evaluation(memory: Any = None, thresholds: list[float] | None = None) -> dict:
     """Evaluate retrieval metrics: calibrate threshold on calibration split, report on held-out test split."""
     if thresholds is None:
         thresholds = [0.30, 0.40, 0.50, 0.60, 0.65]
 
-    # Deterministic calibration/test split (odd/even indices) to avoid
-    # threshold-selection overfitting: the threshold is chosen on the
-    # calibration cases and final metrics are reported on held-out cases.
-    calibration_cases = [c for i, c in enumerate(EVAL_CASES) if i % 2 == 0]
-    test_cases = [c for i, c in enumerate(EVAL_CASES) if i % 2 == 1]
+    fixture_path = Path("tests/fixtures/eval_incidents_fixture.json").resolve()
+    fixture_data = json.loads(fixture_path.read_text(encoding="utf-8"))
+    
+    # Calculate dataset hash
+    dataset_hash = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
 
-    report = {
+    # Deterministic calibration/test split (odd/even indices) to avoid threshold-selection overfitting
+    calibration_cases: list[dict[str, Any]] = [c for i, c in enumerate(EVAL_CASES) if i % 2 == 0]
+    test_cases: list[dict[str, Any]] = [c for i, c in enumerate(EVAL_CASES) if i % 2 == 1]
+    split_seed = 42  # deterministic split
+
+    report: dict[str, Any] = {
         "status": "PROVISIONAL_SYNTHETIC_ONLY",
         "certification_status": "BLOCKED_PENDING_HUMAN_LABELS",
+        "model_name": DEFAULT_EMBED_MODEL,
+        "dataset_hash": dataset_hash,
+        "split_seed": split_seed,
         "split": {
             "calibration_cases": len(calibration_cases),
             "test_cases": len(test_cases),
@@ -92,14 +104,14 @@ def run_evaluation(memory: IncidentMemory, thresholds: list[float] | None = None
         "threshold_evaluations": {},
     }
 
-    def evaluate_cases(cases: list[dict], thresh: float) -> dict:
+    def evaluate_cases(mem_store: Any, cases: list[dict], thresh: float) -> dict:
         tp = fp = tn = fn = 0
         r1_hits = r3_hits = r5_hits = 0
         mrr_sum = ndcg_sum = 0.0
         pos_count = 0
 
         for case in cases:
-            matches = memory.search(
+            matches = mem_store.search(
                 case["query"],
                 target_service=case["target_service"],
                 top_k=5,
@@ -111,7 +123,8 @@ def run_evaluation(memory: IncidentMemory, thresholds: list[float] | None = None
 
             if case["is_positive"]:
                 pos_count += 1
-                if matches:
+                # A true positive requires the expected incident to be retrieved
+                if expected_id in matched_ids:
                     tp += 1
                 else:
                     fn += 1
@@ -159,36 +172,66 @@ def run_evaluation(memory: IncidentMemory, thresholds: list[float] | None = None
             "fn": fn,
         }
 
-    # Phase 1: calibrate threshold on calibration split (select by F1)
-    best_threshold = thresholds[0]
-    best_f1 = -1.0
-    for thresh in thresholds:
-        metrics = evaluate_cases(calibration_cases, thresh)
-        report["threshold_evaluations"][f"threshold_{thresh:.2f}"] = {
-            **metrics,
-            "split": "calibration",
-        }
-        if metrics["f1_score"] > best_f1:
-            best_f1 = metrics["f1_score"]
-            best_threshold = thresh
+    # If memory is injected (from unit tests), evaluate directly
+    if memory is not None:
+        best_threshold = thresholds[0]
+        best_f1 = -1.0
+        for thresh in thresholds:
+            metrics = evaluate_cases(memory, calibration_cases, thresh)
+            report["threshold_evaluations"][f"threshold_{thresh:.2f}"] = {
+                **metrics,
+                "split": "calibration",
+            }
+            if metrics["f1_score"] > best_f1:
+                best_f1 = metrics["f1_score"]
+                best_threshold = thresh
 
-    report["selected_threshold"] = best_threshold
-    report["selected_threshold_calibration_f1"] = round(best_f1, 4)
+        report["selected_threshold"] = best_threshold
+        report["selected_threshold_calibration_f1"] = round(best_f1, 4)
+        test_metrics = evaluate_cases(memory, test_cases, best_threshold)
+        report["test_evaluation"] = {**test_metrics, "split": "test"}
+        return report
 
-    # Phase 2: report final metrics on held-out test split at selected threshold
-    test_metrics = evaluate_cases(test_cases, best_threshold)
-    report["test_evaluation"] = {**test_metrics, "split": "test"}
+    # Otherwise, isolate evaluation DB
+    with tempfile.TemporaryDirectory() as temporary_dir:
+        eval_path = Path(temporary_dir) / "eval_chroma"
+        col_name = f"phase2_eval_{uuid4().hex}"
+
+        memory_store = IncidentMemory(persist_dir=eval_path, collection_name=col_name)
+        # Explicitly index committed synthetic evaluation incident fixture
+        memory_store.index_dataset(fixture_data)
+
+        # Calibrate threshold on calibration split (select by F1)
+        best_threshold = thresholds[0]
+        best_f1 = -1.0
+        for thresh in thresholds:
+            metrics = evaluate_cases(memory_store, calibration_cases, thresh)
+            report["threshold_evaluations"][f"threshold_{thresh:.2f}"] = {
+                **metrics,
+                "split": "calibration",
+            }
+            if metrics["f1_score"] > best_f1:
+                best_f1 = metrics["f1_score"]
+                best_threshold = thresh
+
+        report["selected_threshold"] = best_threshold
+        report["selected_threshold_calibration_f1"] = round(best_f1, 4)
+
+        # Report final metrics on held-out test split at selected threshold
+        test_metrics = evaluate_cases(memory_store, test_cases, best_threshold)
+        report["test_evaluation"] = {**test_metrics, "split": "test"}
+
+        memory_store.close()
 
     VALIDATION_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     out_file = VALIDATION_ARTIFACTS_DIR / "phase2_eval_report.json"
     out_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("Engineering verification complete; production retrieval-quality certification remains blocked pending human-reviewed labels.")
     print(f"Evaluation report written to {out_file}")
-    print(f"Selected threshold: {best_threshold} (calibration F1={best_f1:.4f})")
+    print(f"Selected threshold candidate: {best_threshold} (calibration F1={best_f1:.4f})")
     print(f"Held-out test metrics: {json.dumps(test_metrics, indent=2)}")
     return report
 
 
 if __name__ == "__main__":
-    mem = IncidentMemory()
-    res = run_evaluation(mem)
-    print(json.dumps(res, indent=2))
+    res = run_evaluation()

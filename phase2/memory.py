@@ -10,9 +10,7 @@ from phase2.config import (DEFAULT_CHROMA_DIR, DEFAULT_COLLECTION_NAME,
                            DEFAULT_TOP_K, PROVISIONAL_MIN_SIMILARITY,
                            STRUCTURED_METADATA_ALLOWLIST)
 from phase2.locking import StoreLock
-from phase2.models import (IndexReport, Phase1Dataset, Phase1Incident,
-                           Phase2BatchOutput, Phase2Match,
-                           Phase2RetrievedIncident)
+from phase2.models import IndexReport, Phase1Dataset, Phase1Incident, Phase2Match
 from phase2.normalization import (incident_fingerprint, normalize_template,
                                    redact_secrets)
 
@@ -40,6 +38,7 @@ class IncidentMemory:
         self._embedder = embedder
         self._collection_override = collection
         self._collection: Any = None
+        self._client: Any = None
 
     @property
     def collection(self) -> Any:
@@ -64,7 +63,7 @@ class IncidentMemory:
                     self._client._system.stop()
             except Exception:
                 pass
-            self._client = None
+            self._client = None  # type: ignore[assignment]
         try:
             import chromadb
             if hasattr(chromadb, "clear_system_cache"):
@@ -207,8 +206,8 @@ class IncidentMemory:
                         log_cluster_template=log_template,
                         fingerprint=fingerprint,
                         similarity=1.0,
+                        distance=0.0,
                         match_type="exact",
-                        metadata=meta,
                         trace_ids=trace_ids,
                     )
                 )
@@ -268,13 +267,12 @@ class IncidentMemory:
                     incident_id=meta.get("incident_id", inc_id),
                     target_service=match_service,
                     severity=meta.get("severity", "UNKNOWN"),
-                    log_cluster_template=meta.get("fingerprint", ""),
+                    log_cluster_template=meta.get("log_cluster_template", ""),
                     fingerprint=meta.get("fingerprint", ""),
                     similarity=round(similarity, 4),
                     distance=round(dist, 6),
                     match_type="semantic",
                     retrieval_scope=cast(Literal['same_service', 'cross_service'], scope),
-                    metadata=meta,
                     trace_ids=trace_ids,
                 )
             )

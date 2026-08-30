@@ -1,0 +1,125 @@
+{
+  "generated_at": "2026-08-30T10:00:00Z",
+  "system_context": {
+    "objective": "Perform evaluation.",
+    "environment": "Test",
+    "current_health_score": 100.0,
+    "active_warnings": 0
+  },
+  "incidents": [
+    {
+      "system_context": {
+        "objective": "Perform evaluation.",
+        "environment": "Test",
+        "current_health_score": 100.0,
+        "active_warnings": 0
+      },
+      "incident_event": {
+        "incident_id": "inc_pay_001",
+        "target_service": "payment-service",
+        "priority_score": 90.0,
+        "severity": "CRITICAL",
+        "occurrence_count": 5
+      },
+      "infrastructure_topology": {
+        "role": "payment-service",
+        "downstream_dependencies": [],
+        "exposed_ports": []
+      },
+      "service_health_status": {
+        "docker_status": "running",
+        "health_check": "healthy",
+        "dependency_states": {}
+      },
+      "telemetry_evidence": {
+        "log_cluster_template": "Database connection pool exhausted under high traffic load error on PostgreSQL",
+        "log_samples": [
+          {
+            "timestamp": "2026-08-30T10:00:00Z",
+            "level": "ERROR",
+            "content": "Database connection pool exhausted under high traffic load error on PostgreSQL",
+            "trace_id": "trace_pay_001"
+          }
+        ],
+        "metrics_snapshot": []
+      },
+      "injected_chaos_context": {}
+    },
+    {
+      "system_context": {
+        "objective": "Perform evaluation.",
+        "environment": "Test",
+        "current_health_score": 100.0,
+        "active_warnings": 0
+      },
+      "incident_event": {
+        "incident_id": "inc_auth_002",
+        "target_service": "auth-service",
+        "priority_score": 80.0,
+        "severity": "HIGH",
+        "occurrence_count": 3
+      },
+      "infrastructure_topology": {
+        "role": "auth-service",
+        "downstream_dependencies": [],
+        "exposed_ports": []
+      },
+      "service_health_status": {
+        "docker_status": "running",
+        "health_check": "healthy",
+        "dependency_states": {}
+      },
+      "telemetry_evidence": {
+        "log_cluster_template": "Redis cache node out of memory error in auth service heap space",
+        "log_samples": [
+          {
+            "timestamp": "2026-08-30T10:00:00Z",
+            "level": "ERROR",
+            "content": "Redis cache node out of memory error in auth service heap space",
+            "trace_id": "trace_auth_002"
+          }
+        ],
+        "metrics_snapshot": []
+      },
+      "injected_chaos_context": {}
+    },
+    {
+      "system_context": {
+        "objective": "Perform evaluation.",
+        "environment": "Test",
+        "current_health_score": 100.0,
+        "active_warnings": 0
+      },
+      "incident_event": {
+        "incident_id": "inc_ord_003",
+        "target_service": "order-service",
+        "priority_score": 75.0,
+        "severity": "MEDIUM",
+        "occurrence_count": 2
+      },
+      "infrastructure_topology": {
+        "role": "order-service",
+        "downstream_dependencies": [],
+        "exposed_ports": []
+      },
+      "service_health_status": {
+        "docker_status": "running",
+        "health_check": "healthy",
+        "dependency_states": {}
+      },
+      "telemetry_evidence": {
+        "log_cluster_template": "Kafka message consumer group rebalance timeout in order queue topic",
+        "log_samples": [
+          {
+            "timestamp": "2026-08-30T10:00:00Z",
+            "level": "ERROR",
+            "content": "Kafka message consumer group rebalance timeout in order queue topic",
+            "trace_id": "trace_ord_003"
+          }
+        ],
+        "metrics_snapshot": []
+      },
+      "injected_chaos_context": {}
+    }
+  ]
+}

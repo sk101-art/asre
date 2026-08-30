@@ -1,91 +1,51 @@
-# Laptop 1 Deployment Architecture & Dual Environment Isolation Guide
+# Laptop 1 Dual-Environment Deployment & Dependency Isolation Guide
 
-This document defines the deployment architecture for running Auto-SRE Phase 1 and Phase 2 on Laptop 1 while maintaining strict dependency isolation, clean event boundaries, and operational health checks.
+This document defines the deployment architecture for running Phase 1 and Phase 2 on Laptop 1 using isolated Python virtual environments to prevent dependency conflicts and unnecessary memory overhead.
 
 ---
 
-## 1. Environment Isolation Strategy
-
-To prevent dependency conflicts (e.g. log mining parsers, `drain3-improved` fork vs legacy `drain3` dependencies, ML model runtimes), Phase 1 and Phase 2 MUST run in separate virtual environments or Docker containers on Laptop 1.
+## Environment Architecture
 
 ```
-+--------------------------------------------------------------------------+
-|                                LAPTOP 1                                  |
-|                                                                          |
-|  +--------------------------------+  +--------------------------------+  |
-|  |    Phase 1 Environment (venv1) |  |   Phase 2 Environment (venv2)  |  |
-|  | - Telemetry Ingestion          |  | - Incident Memory Store        |  |
-|  | - Log Clustering (Drain3)      |  | - ChromaDB & Vector Embeddings |  |
-|  | - Chaos Context Correlation    |  | - MCP FastMCP Server           |  |
-|  +---------------+----------------+  +----------------+---------------+  |
-|                  |                                    |                  |
-|                  +------> [ Event Boundary JSON ] <---+                  |
-|                           (unified_master_dataset.json)                  |
-+--------------------------------------------------------------------------+
+Laptop 1 Workstation
+ ├── Python VirtualEnv 1: .venv_phase1
+ │    └── Requirements: requirements-phase1.txt
+ │    └── Workload: Log collection, telemetry processing, Drain3 log parsing
+ │
+ └── Python VirtualEnv 2: .venv_phase2
+      └── Requirements: requirements-phase2.txt, requirements-dev.txt
+      └── Workload: Incident memory vector store, supervised FastMCP worker process, semantic search
 ```
 
-### Setup Virtual Environments
+Clearly note: Phase 1 and Phase 2 are separate processes running in isolated virtual environments on Laptop 1.
 
+---
+
+## Setup Instructions
+
+### Environment 1: Phase 1 Processing
 ```bash
-# Phase 1 Environment
 python -m venv .venv_phase1
-source .venv_phase1/bin/activate  # or .venv_phase1\Scripts\activate on Windows
-pip install -r requirements-phase1.txt
-
-# Phase 2 Environment
-python -m venv .venv_phase2
-source .venv_phase2/bin/activate  # or .venv_phase2\Scripts\activate on Windows
-pip install -r requirements.txt
+# Activate environment (e.g. source .venv_phase1/bin/activate or .venv_phase1\Scripts\activate on Windows)
+python -m pip install --upgrade pip
+python -m pip install -r requirements-phase1.txt
+python -m pip check
 ```
 
----
-
-## 2. Future Event Boundary Schema
-
-Phase 1 produces the incident dataset envelope. Phase 2 ingests this envelope boundary:
-
-- **Producer**: Phase 1 Telemetry Pipeline
-- **Artifact**: `frontend_data/unified_master_dataset.json`
-- **Consumer**: Phase 2 Batch Processing (`phase2/pipeline.py`) or MCP Server (`fastmcp_server.py`)
-
-### Input Event Schema (`Phase2InputEnvelope`)
-- `event_id`: Stable UUID string (`evt_...`)
-- `run_id`: Execution run identifier (`run_...`)
-- `correlation_id`: End-to-end trace identifier (`trace_...`)
-- `idempotency_key`: Deduplication hash key
-- `incident`: Complete Phase 1 incident data model (`Phase1Incident`)
-
----
-
-## 3. Operational Commands & Health Checks
-
-### Phase 2 Memory Store Operational Commands
+### Environment 2: Phase 2 Memory & Vector Search
 ```bash
-# Run atomic tombstone reset with safety verification
-python phase2_lifecycle.py --reset --force
-
-# Create quiesced external backup with SHA-256 manifest
-python phase2_lifecycle.py --backup
-
-# Restore from external backup with pre-restore safety backup
-python phase2_lifecycle.py --restore artifacts/phase2_backups/backup_20260830_100000
-
-# Dry-run lifecycle command preview
-python phase2_lifecycle.py --reset --dry-run
+python -m venv .venv_phase2
+# Activate environment (e.g. source .venv_phase2/bin/activate or .venv_phase2\Scripts\activate on Windows)
+python -m pip install --upgrade pip
+python -m pip install -r requirements-phase2.txt
+python -m pip install -r requirements-dev.txt
+python -m pip check
 ```
-
-### Health Check Endpoints & Probes
-- **MCP Server Health Probe**:
-  ```bash
-  python fastmcp_server.py
-  # Endpoint: phase2_health() -> {"status": "ready", "collection": "sre_incident_memory_v3", "records": N}
-  ```
 
 ---
 
-## 4. Drain3 Fork & Dependency Isolation Notice
+## Operation & Maintenance Guidelines
 
-> [!CAUTION]
-> **Dependency Isolation Policy**: Passing automated compatibility tests for `drain3-improved` does NOT automatically approve global replacement of `drain3` in Phase 1 production environments.
->
-> Phase 1 log clustering and Phase 2 vector memory MUST remain isolated in their respective Python environments on Laptop 1. Any potential migration of Phase 1 to `drain3-improved` requires separate snapshot regression testing and explicit approval.
+1. **Database Locking**: Phase 2 uses OS process advisory locking (`StoreLock`). Ensure Phase 1 and Phase 2 run under non-root user accounts with access to `chroma_memory_db/.store.lock`.
+2. **Lifecycle Maintenance Mode**: Before running database resets, backups, or restores via `phase2_lifecycle.py`, shut down `fastmcp_server.py` to quiesce Chroma file descriptors.
+3. **Supervised Worker Isolation**: FastMCP delegates queries to a single long-lived worker process via `multiprocessing.get_context('spawn')`. Hard timeouts (15s) automatically terminate and restart hung workers.

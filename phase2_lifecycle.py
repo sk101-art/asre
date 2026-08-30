@@ -7,12 +7,14 @@ import datetime
 import gc
 import hashlib
 import json
+import socket
 import shutil
 from pathlib import Path
+import psutil
 
-from fastmcp_server import shutdown_worker
+from typing import Any
 from phase2.config import BACKUP_DIR, DEFAULT_CHROMA_DIR
-from phase2.locking import StoreLock, StoreLockError
+from phase2.locking import StoreLock
 from phase2.memory import IncidentMemory
 
 
@@ -30,10 +32,39 @@ def _compute_directory_manifest(directory: Path) -> dict[str, str]:
     manifest = {}
     if directory.exists():
         for path in sorted(directory.rglob("*")):
-            if path.is_file() and not path.name.endswith(".lock") and not path.name.startswith(".store"):
+            if path.is_file() and not path.name.endswith(".lock") and not path.name.startswith("."):
                 rel_path = str(path.relative_to(directory)).replace("\\", "/")
                 manifest[rel_path] = _hash_file(path)
     return manifest
+
+
+def get_lease_path(persist_dir: Path) -> Path:
+    """Get sibling lease file path derived from persist_dir."""
+    p = Path(persist_dir).resolve()
+    return p.parent / f".{p.name}_lease.json"
+
+
+def is_service_active(persist_dir: Path) -> bool:
+    """Check if the Phase 2 service is active by checking the lease file and checking active local PIDs."""
+    lease_path = get_lease_path(persist_dir)
+    if not lease_path.exists():
+        return False
+    try:
+        data = json.loads(lease_path.read_text(encoding="utf-8"))
+        lease_hostname = data.get("hostname")
+        lease_pid = data.get("pid")
+        if lease_hostname == socket.gethostname():
+            if psutil.pid_exists(lease_pid):
+                return True
+            else:
+                # dead local PID is stale
+                return False
+        else:
+            # Different host: assume active to never silently override an active service
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def backup_database(
@@ -43,46 +74,71 @@ def backup_database(
 ) -> Path | None:
     """Create a quiesced external backup with SHA-256 file hashes and metadata manifest."""
     source = Path(persist_dir or DEFAULT_CHROMA_DIR).resolve()
+    if is_service_active(source):
+        print("Error: The Phase 2 MCP service is currently active. Stop the service first.")
+        return None
+
     if not source.exists():
         print(f"Error: Source directory {source} does not exist.")
         return None
 
-    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
-    target = Path(dest_dir or (BACKUP_DIR / f"backup_{timestamp}")).resolve()
+    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    default_dest = BACKUP_DIR / f"backup_{timestamp}"
+    target = Path(dest_dir or default_dest).resolve()
+
+    if target.exists() or target.is_relative_to(source):
+        print(f"Error: Invalid or existing backup destination: {target}")
+        return None
 
     if dry_run:
         print(f"[DRY-RUN] Would create external backup from {source} to {target}")
         return target
 
-    print("Entering Maintenance Mode: shutting down MCP workers...")
-    shutdown_worker()
-
-    print(f"Quiescing memory store at {source} for backup...")
+    print(f"Acquiring lock for backup on {source}...")
     with StoreLock(persist_dir=source, timeout=5.0):
+        # Open store to extract record counts and collection details
         memory = IncidentMemory(persist_dir=source)
         record_count = int(memory.collection.count())
         col_name = memory.collection_name
         memory.close()
+        gc.collect()
 
-        print(f"Copying files to backup location: {target}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(
-            source,
-            target,
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns(".store.lock", "*.lock"),
-        )
+        staged_target = target.parent / f"{target.name}_staged"
+        if staged_target.exists():
+            shutil.rmtree(staged_target)
+        staged_target.mkdir(parents=True, exist_ok=True)
 
-        manifest_data = {
-            "timestamp": timestamp,
-            "source_directory": str(source),
+        # Copy database files to staged directory
+        for item in source.iterdir():
+            if item.name == ".store.lock" or item.name.endswith(".lock") or item.name.startswith("."):
+                continue
+            dest_item = staged_target / item.name
+            if item.is_dir():
+                shutil.copytree(item, dest_item, ignore=shutil.ignore_patterns(".store.lock", "*.lock"))
+            else:
+                shutil.copy2(item, dest_item)
+
+        # Generate manifest
+        manifest_data: dict[str, Any] = {
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "collection_name": col_name,
             "record_count": record_count,
-            "file_hashes": _compute_directory_manifest(target),
+            "file_hashes": _compute_directory_manifest(staged_target),
         }
-        manifest_path = target / "manifest.json"
+        manifest_path = staged_target / "manifest.json"
         manifest_path.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
-        print(f"Backup complete. Manifest saved to {manifest_path}")
+
+        # Verify staged hashes before final swap
+        for rel_path, expected_hash in manifest_data["file_hashes"].items():
+            copied_file = staged_target / rel_path
+            if not copied_file.exists() or _hash_file(copied_file) != expected_hash:
+                print("Error: Backup staging hash verification failed.")
+                shutil.rmtree(staged_target)
+                return None
+
+        # Atomic rename to target
+        staged_target.rename(target)
+        print(f"Backup complete. Manifest saved to {target / 'manifest.json'}")
         return target
 
 
@@ -92,18 +148,21 @@ def verify_backup_manifest(backup_path: Path) -> bool:
     if not manifest_path.exists():
         print(f"Backup verification failed: Missing {manifest_path}")
         return False
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    file_hashes = data.get("file_hashes", {})
-    for rel_path, expected_hash in file_hashes.items():
-        file_path = backup_path / rel_path
-        if not file_path.exists():
-            print(f"Verification error: Missing file {file_path}")
-            return False
-        actual_hash = _hash_file(file_path)
-        if actual_hash != expected_hash:
-            print(f"Verification error: Hash mismatch for {rel_path}")
-            return False
-    return True
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        file_hashes = data.get("file_hashes", {})
+        for rel_path, expected_hash in file_hashes.items():
+            file_path = backup_path / rel_path
+            if not file_path.exists():
+                print(f"Verification error: Missing file {file_path}")
+                return False
+            actual_hash = _hash_file(file_path)
+            if actual_hash != expected_hash:
+                print(f"Verification error: Hash mismatch for {rel_path}")
+                return False
+        return True
+    except Exception:
+        return False
 
 
 def restore_database(
@@ -115,92 +174,103 @@ def restore_database(
     b_path = Path(backup_path).resolve()
     target = Path(persist_dir or DEFAULT_CHROMA_DIR).resolve()
 
+    if not b_path.exists():
+        print(f"Restore aborted: Backup path {b_path} does not exist.")
+        return False
+
     if not verify_backup_manifest(b_path):
         print("Restore aborted: Backup manifest verification failed.")
+        return False
+
+    manifest_path = b_path / "manifest.json"
+    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected_count = manifest_data.get("record_count")
+    expected_col = manifest_data.get("collection_name")
+
+    if is_service_active(target):
+        print("Error: The Phase 2 MCP service is currently active. Stop the service first.")
         return False
 
     if dry_run:
         print(f"[DRY-RUN] Would perform staged restore from {b_path} into {target}")
         return True
 
-    print("Entering Maintenance Mode: shutting down MCP workers...")
-    shutdown_worker()
-
-    # Pre-restore safety backup of the current live database
-    if target.exists():
-        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
-        pre_backup_dir = target.parent / f"{target.name}_pre_restore_backup_{timestamp}"
-        print(f"Creating pre-restore safety backup: {target} -> {pre_backup_dir}")
-        shutil.copytree(
-            target,
-            pre_backup_dir,
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns(".store.lock", "*.lock"),
-        )
-        pre_manifest = {
-            "timestamp": timestamp,
-            "source_directory": str(target),
-            "collection_name": "pre_restore_safety",
-            "record_count": -1,
-            "file_hashes": _compute_directory_manifest(pre_backup_dir),
-        }
-        (pre_backup_dir / "manifest.json").write_text(
-            json.dumps(pre_manifest, indent=2), encoding="utf-8"
-        )
-
-    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
-    staged = target.parent / f"{target.name}_staged_{timestamp}"
-    tombstone = target.parent / f"{target.name}_tombstone_{timestamp}"
-
+    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    
     with StoreLock(persist_dir=target, timeout=5.0):
-        print(f"Staging restore from {b_path} into {staged}...")
-        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged = target.parent / f"{target.name}_staged_{timestamp}"
         staged.mkdir(parents=True, exist_ok=True)
+
         for item in b_path.iterdir():
-            if item.name == "manifest.json" or item.name == ".store.lock" or item.name.endswith(".lock"):
+            if item.name == "manifest.json" or item.name == ".store.lock" or item.name.endswith(".lock") or item.name.startswith("."):
                 continue
             dest_item = staged / item.name
             if item.is_dir():
-                shutil.copytree(
-                    item,
-                    dest_item,
-                    ignore=shutil.ignore_patterns(".store.lock", "*.lock"),
-                )
+                shutil.copytree(item, dest_item, ignore=shutil.ignore_patterns(".store.lock", "*.lock"))
             else:
                 shutil.copy2(item, dest_item)
 
-        staged_mem = IncidentMemory(persist_dir=staged)
-        staged_count = int(staged_mem.collection.count())
-        staged_mem.close()
-        gc.collect()
+        # Verify staged hashes
+        for rel_path, expected_hash in manifest_data["file_hashes"].items():
+            staged_file = staged / rel_path
+            if not staged_file.exists() or _hash_file(staged_file) != expected_hash:
+                print("Error: staged hash verification failed during restore.")
+                shutil.rmtree(staged)
+                return False
 
-        if staged_count < 0:
-            print("Restore verification error: Staged database failed count check.")
+        # Open staged database and verify contents
+        try:
+            staged_mem = IncidentMemory(persist_dir=staged)
+            staged_count = int(staged_mem.collection.count())
+            staged_col = staged_mem.collection_name
+            staged_mem.close()
+            gc.collect()
+
+            if staged_count != expected_count or staged_col != expected_col:
+                raise RuntimeError(f"Staged verification failed: count={staged_count} (expected {expected_count}), col={staged_col} (expected {expected_col})")
+        except Exception as exc:
+            print(f"Staged DB verification failed: {exc}")
             shutil.rmtree(staged)
             return False
 
-        print(f"Staged database verified with {staged_count} records. Performing atomic swap...")
-        try:
-            if target.exists():
-                shutil.move(str(target), str(tombstone))
-            shutil.move(str(staged), str(target))
+        has_original = target.exists()
+        tombstone = target.parent / f"{target.name}_tombstone_{timestamp}"
+        if has_original:
+            try:
+                target.rename(tombstone)
+            except Exception as e:
+                print(f"Error renaming live directory to tombstone: {e}")
+                shutil.rmtree(staged)
+                return False
 
+        try:
+            staged.rename(target)
+        except Exception as e:
+            print(f"Error renaming staged to live: {e}")
+            if has_original and tombstone.exists():
+                tombstone.rename(target)
+            shutil.rmtree(staged)
+            return False
+
+        # Verify final live store
+        try:
             restored_mem = IncidentMemory(persist_dir=target)
             restored_count = int(restored_mem.collection.count())
+            restored_col = restored_mem.collection_name
             restored_mem.close()
             gc.collect()
 
-            if restored_count != staged_count:
-                raise RuntimeError("Restored collection count mismatch after swap!")
+            if restored_count != expected_count or restored_col != expected_col:
+                raise RuntimeError("Verification of final live store failed.")
 
             print(f"Restore verification successful. Live database active with {restored_count} records.")
             return True
         except Exception as exc:
-            print(f"Restore failed during swap ({exc}). Rolling back tombstone to live...")
+            print(f"Verification of final live store failed: {exc}. Rolling back...")
             if target.exists():
                 shutil.rmtree(target)
-            if tombstone.exists():
-                shutil.move(str(tombstone), str(target))
+            if has_original and tombstone.exists():
+                tombstone.rename(target)
             return False
 
 
@@ -211,54 +281,54 @@ def reset_database(
 ) -> bool:
     """Atomic tombstone reset: move live dir to tombstone, instantiate new live dir, verify 0 count, rollback on failure."""
     directory = Path(persist_dir or DEFAULT_CHROMA_DIR).resolve()
-    if dry_run:
-        print(f"[DRY-RUN] Would perform atomic directory rename reset on {directory}")
-        return True
+    if is_service_active(directory):
+        print("Error: The Phase 2 MCP service is currently active. Stop the service first.")
+        return False
 
     if not force:
         print("ERROR: Atomic reset requires --force flag or confirmation.")
         return False
 
-    print("Entering Maintenance Mode: shutting down MCP workers...")
-    shutdown_worker()
+    if dry_run:
+        print(f"[DRY-RUN] Would perform atomic directory rename reset on {directory}")
+        return True
 
-    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     tombstone = directory.parent / f"{directory.name}_tombstone_{timestamp}"
 
-    try:
-        lock = StoreLock(persist_dir=directory, timeout=5.0)
-        lock.acquire()
+    # Acquire lock and hold it through the complete reset
+    with StoreLock(persist_dir=directory, timeout=5.0):
         gc.collect()
-        lock.release()
 
-        if directory.exists():
-            print(f"Performing atomic directory rename: {directory} -> {tombstone}")
-            shutil.move(str(directory), str(tombstone))
+        has_original = directory.exists()
+        if has_original:
+            try:
+                directory.rename(tombstone)
+            except Exception as e:
+                print(f"Error renaming live directory to tombstone: {e}")
+                return False
 
         directory.mkdir(parents=True, exist_ok=True)
-        print("Initializing fresh live memory store...")
-        fresh_mem = IncidentMemory(persist_dir=directory)
-        fresh_count = int(fresh_mem.collection.count())
-        fresh_mem.close()
 
-        if fresh_count != 0:
-            print(f"Reset verification error: Fresh count is {fresh_count} (expected 0)! Rolling back...")
+        try:
+            fresh_mem = IncidentMemory(persist_dir=directory)
+            fresh_count = int(fresh_mem.collection.count())
+            fresh_mem.close()
+            gc.collect()
+
+            if fresh_count != 0:
+                raise RuntimeError(f"Reset verification failed: fresh database count is {fresh_count}")
+
+            print(f"Atomic reset succeeded. Tombstone preserved at {tombstone}")
+            return True
+
+        except Exception as exc:
+            print(f"Reset failed: {exc}. Rolling back tombstone to live...")
             if directory.exists():
                 shutil.rmtree(directory)
-            if tombstone.exists():
-                shutil.move(str(tombstone), str(directory))
+            if has_original and tombstone.exists():
+                tombstone.rename(directory)
             return False
-
-        print(f"Atomic reset succeeded. Tombstone preserved at {tombstone}")
-        return True
-    except StoreLockError as exc:
-        print(f"Reset refused: {exc}")
-        return False
-    except Exception as exc:
-        print(f"Reset failed with exception: {exc}")
-        if not directory.exists() and tombstone.exists():
-            shutil.move(str(tombstone), str(directory))
-        return False
 
 
 def main() -> None:

@@ -197,26 +197,40 @@ class TestSupervisedWorkerManager(unittest.TestCase):
             res = manager.execute_request("block", {}, timeout_seconds=1.0)
             t1 = time.time()
 
-            # Timed-out call returns promptly (inline restart spawns a fresh
-            # worker; on Windows that carries ~2-3s of spawn overhead, so we
-            # allow a generous bound well under the 86400s the worker blocks).
-            self.assertLess(t1 - t0, 8.0)
+            # The parent returns within timeout + 1.5 seconds
+            self.assertLess(t1 - t0, 2.5)
             self.assertIn("timed out", res.get("error", "").lower())
 
-            # Old worker PID is dead
+            # Old worker process is terminated/dead
             old_process.join(timeout=2.0)
             self.assertFalse(old_process.is_alive())
 
-            # Replacement worker has a different PID
+            # Timeout handling is lazy: does NOT wait for replacement initialization
+            # manager.process must be None immediately after timeout
+            self.assertIsNone(manager.process)
+
+            # The next request creates a new PID and it succeeds
+            res2 = manager.execute_request("health", {}, timeout_seconds=15.0)
+            self.assertEqual(res2.get("status"), "ready")
+
             new_process = manager.process
             self.assertIsNotNone(new_process)
             self.assertNotEqual(old_pid, new_process.pid)
-
-            # Following health request succeeds on the replacement
-            res2 = manager.execute_request("health", {}, timeout_seconds=15.0)
-            self.assertEqual(res2.get("status"), "ready")
+            self.assertTrue(new_process.is_alive())
         finally:
             manager.stop_worker()
+
+    def test_stop_worker_leaves_no_live_child(self):
+        manager = SupervisedWorkerManager(
+            worker_target=healthy_fake_worker, startup_timeout=10.0
+        )
+        proc = manager.process
+        self.assertIsNotNone(proc)
+        self.assertTrue(proc.is_alive())
+        manager.stop_worker()
+        proc.join(timeout=2.0)
+        self.assertFalse(proc.is_alive())
+        self.assertIsNone(manager.process)
 
 
 class TestWorkerFailureModes(unittest.TestCase):
@@ -225,15 +239,18 @@ class TestWorkerFailureModes(unittest.TestCase):
             worker_target=mismatched_response_worker, startup_timeout=10.0
         )
         try:
-            old_pid = manager.process.pid
+            old_process = manager.process
+            self.assertIsNotNone(old_process)
+            old_pid = old_process.pid
             res = manager.execute_request("health", {}, timeout_seconds=15.0)
             self.assertIn("RequestIDMismatch", res.get("error", ""))
-            self.assertNotEqual(old_pid, manager.process.pid)
+            self.assertIsNone(manager.process)  # Lazy restart: reset to None
         finally:
             manager.stop_worker()
 
     def test_worker_init_error_raises_from_constructor(self):
-        with self.assertRaises(WorkerInitError):
+        import fastmcp_server
+        with self.assertRaises(fastmcp_server.WorkerInitError):
             SupervisedWorkerManager(worker_target=failing_init_worker, startup_timeout=10.0)
 
     def test_execute_request_returns_structured_init_error(self):
@@ -248,6 +265,20 @@ class TestWorkerFailureModes(unittest.TestCase):
             self.assertIn("model load failed", res.get("details", ""))
         finally:
             manager.stop_worker()
+
+    def test_missing_fastmcp_fails_at_import(self):
+        # Verify that if fastmcp is missing, we raise an ImportError.
+        # We can test by attempting to import fastmcp_server with a mock sys.modules.
+        import sys
+        import importlib
+        from unittest.mock import patch
+        with patch.dict(sys.modules, {'fastmcp': None, 'mcp': None, 'mcp.server.fastmcp': None}):
+            with self.assertRaises(ImportError):
+                import fastmcp_server
+                importlib.reload(fastmcp_server)
+        # Restore fastmcp_server state so other tests run with the original types
+        import fastmcp_server
+        importlib.reload(fastmcp_server)
 
 
 if __name__ == "__main__":

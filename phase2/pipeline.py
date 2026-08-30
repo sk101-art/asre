@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import cast, Literal, Any, Any
+from typing import cast, Literal, Any
 
 from .config import PROVISIONAL_MIN_SIMILARITY
 from .filtering import ActionabilityPolicy
@@ -252,7 +252,7 @@ def process_dataset(
         if result.actionability.decision == "QUARANTINED"
     }
     report = memory.index_dataset(
-        dataset,
+        raw_dataset,
         eligible_incident_ids=actionable_ids,
         quarantined_incident_ids=quarantined_ids,
     )

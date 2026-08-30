@@ -10,6 +10,7 @@ from pathlib import Path
 from llm_prompt_generator import build_prompt_payload
 from phase2.memory import IncidentMemory
 from phase2.pipeline import process_phase1_dataset
+from phase2.models import Phase2BatchOutput
 
 from tests.phase2_test_support import FakeEmbedder
 
@@ -32,13 +33,41 @@ class TestPhase2EndToEnd(unittest.TestCase):
             self.assertGreaterEqual(batch_output.index_report.received, 2)
             self.assertGreaterEqual(len(batch_output.incidents), 2)
 
+            # Verify only actionable incidents are indexed
+            # We check the status and matching results
+            actionable_count = 0
             for inc in batch_output.incidents:
-                self.assertEqual(inc.status, "SUCCEEDED")
                 self.assertIsNotNone(inc.incident_context)
+                self.assertIn(inc.actionability.decision, ["ACTIONABLE", "NON_ACTIONABLE", "QUARANTINED"])
+                if inc.actionability.decision == "ACTIONABLE":
+                    actionable_count += 1
+                    self.assertTrue(inc.indexed)
+                else:
+                    self.assertFalse(inc.indexed)
 
-            # Invoke real Phase 3 prompt payload generator
-            phase2_dict = batch_output.model_dump(mode="json")
-            phase3_prompt = build_prompt_payload(phase2_dict)
+            # Retrieve all documents to verify secrets are redacted
+            with memory._lock_context():
+                results = memory.collection.get()
+                for doc in results.get("documents", []):
+                    # Check that known secrets are redacted
+                    self.assertNotIn("AKIA1234567890123456", doc)
+                    self.assertNotIn("SuperSecretPass123", doc)
+                    self.assertNotIn("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.signature", doc)
+                for meta in results.get("metadatas", []):
+                    # Check free-text metadata fields
+                    for val in meta.values():
+                        if isinstance(val, str):
+                            self.assertNotIn("AKIA1234567890123456", val)
+                            self.assertNotIn("SuperSecretPass123", val)
+                            self.assertNotIn("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.signature", val)
+
+            # Validate Phase2BatchOutput against Pydantic schema (extra="forbid" checks)
+            raw_output = batch_output.model_dump(mode="json")
+            validated = Phase2BatchOutput.model_validate(raw_output)
+            self.assertEqual(validated.event_type, "phase2.batch.completed")
+
+            # Invoke real Phase 3 prompt generator
+            phase3_prompt = build_prompt_payload(raw_output)
 
             # Assert Phase 3 prompt payload contract
             self.assertEqual(phase3_prompt["schema_version"], "1.0")
@@ -51,6 +80,11 @@ class TestPhase2EndToEnd(unittest.TestCase):
             self.assertIsNotNone(phase2_ctx.get("actionability"))
             self.assertIsNotNone(phase2_ctx.get("retrieval"))
             self.assertIsInstance(phase2_ctx.get("historical_memory_evidence"), list)
+
+            # Verify that IDs and actionability reach Phase 3
+            self.assertIsNotNone(phase3_prompt["source"].get("event_id"))
+            self.assertIsNotNone(phase2_ctx["actionability"].get("decision"))
+            self.assertIsNotNone(phase2_ctx["retrieval"].get("strategy"))
 
 
 if __name__ == "__main__":

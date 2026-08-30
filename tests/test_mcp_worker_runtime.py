@@ -24,13 +24,13 @@ class TestRealWorkerRuntime:
             assert res.get("status") == "ready"
             assert isinstance(res.get("records"), int)
 
-            # Restart must produce a fresh worker with a different PID that
-            # also becomes READY and serves requests.
-            old_pid = manager.process.pid
+            old_pid = manager.process.pid if manager.process else None
             manager.restart_worker()
-            assert manager.process.pid != old_pid
+            assert manager.process is None
 
             res2 = manager.execute_request("health", {}, timeout_seconds=15.0)
             assert res2.get("status") == "ready"
+            assert manager.process is not None
+            assert manager.process.pid != old_pid
         finally:
             manager.stop_worker()

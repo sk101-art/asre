@@ -1,0 +1,43 @@
+{
+  "package_name": "drain3",
+  "package_version": "unknown",
+  "config_hash": "6f0719c1596ab69c3ac6a77c89944b66cc106a27c3860176ac6f36b5e64dbd48",
+  "clustering_results": [
+    {
+      "input": "Connection refused to redis-cache:6379",
+      "cluster_id": 1,
+      "template_mined": "Connection refused to redis-cache:6379",
+      "change_type": "cluster_created"
+    },
+    {
+      "input": "PostgreSQL connection timeout in connection pool",
+      "cluster_id": 2,
+      "template_mined": "PostgreSQL connection timeout in connection pool",
+      "change_type": "cluster_created"
+    },
+    {
+      "input": "Kafka consumer group rebalance deadlock",
+      "cluster_id": 3,
+      "template_mined": "Kafka consumer group rebalance deadlock",
+      "change_type": "cluster_created"
+    },
+    {
+      "input": "Out of Memory: Killed process 1042 (java)",
+      "cluster_id": 4,
+      "template_mined": "Out of Memory: Killed process 1042 (java)",
+      "change_type": "cluster_created"
+    },
+    {
+      "input": "Connection refused to redis-cache:6380",
+      "cluster_id": 1,
+      "template_mined": "Connection refused to <*>",
+      "change_type": "cluster_template_changed"
+    },
+    {
+      "input": "PostgreSQL connection timeout in connection pool",
+      "cluster_id": 2,
+      "template_mined": "PostgreSQL connection timeout in connection pool",
+      "change_type": "none"
+    }
+  ]
+}
