@@ -2,7 +2,8 @@ import unittest
 
 from phase2.memory import IncidentMemory
 from phase2.pipeline import process_dataset
-from tests.phase2_test_support import FakeCollection, FakeEmbedder, sample_dataset
+from tests.phase2_test_support import (FakeCollection, FakeEmbedder,
+                                       sample_dataset)
 
 
 class PipelineTests(unittest.TestCase):

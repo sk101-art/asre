@@ -1,9 +1,11 @@
-import sys
 import os
+import sys
 from datetime import timezone
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from utils import parse_iso_dt
+
 
 def test_pathological_iso_strings():
     # 1. Standard Z

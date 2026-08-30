@@ -1,7 +1,9 @@
-import os
 import json
 import multiprocessing
+import os
+
 from utils import record_chaos_event
+
 
 def _worker_record_events(file_path: str, count: int, worker_id: int):
     for i in range(count):
@@ -13,14 +15,19 @@ def _worker_record_events(file_path: str, count: int, worker_id: int):
             params={"w": worker_id, "i": i},
             duration_s=10.0,
             status="recovered",
-            filepath=file_path
+            filepath=file_path,
         )
+
 
 def test_multiprocessing_lock_race_durability(tmp_path):
     history_file = str(tmp_path / "chaos_history.json")
 
-    p1 = multiprocessing.Process(target=_worker_record_events, args=(history_file, 100, 1))
-    p2 = multiprocessing.Process(target=_worker_record_events, args=(history_file, 100, 2))
+    p1 = multiprocessing.Process(
+        target=_worker_record_events, args=(history_file, 100, 1)
+    )
+    p2 = multiprocessing.Process(
+        target=_worker_record_events, args=(history_file, 100, 2)
+    )
 
     p1.start()
     p2.start()

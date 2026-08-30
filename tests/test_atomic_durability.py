@@ -1,5 +1,7 @@
 import os
+
 from utils import atomic_write_json
+
 
 def test_atomic_write_invokes_fsync_before_replace(tmp_path, monkeypatch):
     target_file = str(tmp_path / "test_data.json")
@@ -25,4 +27,6 @@ def test_atomic_write_invokes_fsync_before_replace(tmp_path, monkeypatch):
     assert "replace" in call_log
     fsync_idx = call_log.index("fsync")
     replace_idx = call_log.index("replace")
-    assert fsync_idx < replace_idx, f"Expected fsync before replace, got log: {call_log}"
+    assert (
+        fsync_idx < replace_idx
+    ), f"Expected fsync before replace, got log: {call_log}"

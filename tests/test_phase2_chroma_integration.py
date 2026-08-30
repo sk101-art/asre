@@ -13,7 +13,7 @@ from tests.phase2_test_support import FakeEmbedder, sample_dataset
 )
 class ChromaIntegrationTests(unittest.TestCase):
     def test_persistent_chroma_round_trip(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             path = Path(directory)
             first = IncidentMemory(persist_dir=path, embedder=FakeEmbedder())
             report = first.index_dataset(sample_dataset("auth-service_1"))

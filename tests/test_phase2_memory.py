@@ -2,7 +2,8 @@ import json
 import unittest
 
 from phase2.memory import IncidentMemory
-from tests.phase2_test_support import FakeCollection, FakeEmbedder, sample_dataset
+from tests.phase2_test_support import (FakeCollection, FakeEmbedder,
+                                       sample_dataset)
 
 
 class MemoryTests(unittest.TestCase):
@@ -52,11 +53,7 @@ class MemoryTests(unittest.TestCase):
             1,
         )
         self.assertEqual(
-            memory.search(
-                "secret unavailable", target_service="payment-service"
-            ),
+            memory.search("secret unavailable", target_service="payment-service"),
             [],
         )
-        self.assertEqual(
-            memory.search("secret unavailable", min_similarity=0.81), []
-        )
+        self.assertEqual(memory.search("secret unavailable", min_similarity=0.81), [])

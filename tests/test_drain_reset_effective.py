@@ -1,6 +1,8 @@
 import os
 from unittest.mock import MagicMock
+
 import phase1_processor
+
 
 def test_drain_reset_deletes_old_state_and_rewrites_version(tmp_path, monkeypatch):
     state_file = str(tmp_path / "drain3_state.bin")
@@ -21,7 +23,10 @@ def test_drain_reset_deletes_old_state_and_rewrites_version(tmp_path, monkeypatc
     with open(version_file, "r") as f:
         assert int(f.read().strip()) == phase1_processor.PROCESSOR_VERSION
 
-def test_process_phase1_incidents_creates_miner_after_reset_check(tmp_path, monkeypatch):
+
+def test_process_phase1_incidents_creates_miner_after_reset_check(
+    tmp_path, monkeypatch
+):
     call_order = []
 
     def mock_reset_check(reset_drain=False):
@@ -33,7 +38,9 @@ def test_process_phase1_incidents_creates_miner_after_reset_check(tmp_path, monk
         mock_instance.drain.clusters = []
         return mock_instance
 
-    monkeypatch.setattr(phase1_processor, "check_drain_version_and_reset_if_needed", mock_reset_check)
+    monkeypatch.setattr(
+        phase1_processor, "check_drain_version_and_reset_if_needed", mock_reset_check
+    )
     monkeypatch.setattr(phase1_processor, "TemplateMiner", mock_template_miner)
 
     # Point events file to an empty file in tmp_path
@@ -43,11 +50,16 @@ def test_process_phase1_incidents_creates_miner_after_reset_check(tmp_path, monk
 
     # phase1_processor binds project_path into its own namespace via
     # `from utils import project_path`, so patch it there (not on utils).
-    monkeypatch.setattr(phase1_processor, "project_path", lambda *parts: str(tmp_path / os.path.join(*parts)))
+    monkeypatch.setattr(
+        phase1_processor,
+        "project_path",
+        lambda *parts: str(tmp_path / os.path.join(*parts)),
+    )
 
     phase1_processor.process_phase1_incidents(reset_drain=True)
 
     assert "reset_check" in call_order
     assert "create_miner" in call_order
-    assert call_order.index("reset_check") < call_order.index("create_miner"), \
-        f"Expected reset_check before create_miner, got: {call_order}"
+    assert call_order.index("reset_check") < call_order.index(
+        "create_miner"
+    ), f"Expected reset_check before create_miner, got: {call_order}"

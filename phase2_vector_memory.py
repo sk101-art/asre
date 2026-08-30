@@ -31,7 +31,7 @@ def query_similar_incident(
     new_log_template: str,
     top_k: int = 5,
     target_service: str | None = None,
-    min_similarity: float = 0.65,
+    min_similarity: float = 0.40,
 ) -> dict[str, Any]:
     matches = get_memory().search(
         new_log_template,

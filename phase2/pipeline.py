@@ -5,20 +5,38 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from .filtering import ActionabilityPolicy
 from .memory import IncidentMemory
-from .models import (
-    IndexReport,
-    Phase1Dataset,
-    Phase2BatchOutput,
-    Phase2InputEnvelope,
-    Phase2Result,
-    RetrievalSummary,
-)
+from .models import (IndexReport, Phase1Dataset, Phase2BatchOutput,
+                     Phase2InputEnvelope, Phase2Result, RetrievalSummary)
 from .normalization import incident_fingerprint
+
+
+class JSONFormatter(logging.Formatter):
+    def format(self, record):
+        log_record = {
+            "timestamp": self.formatTime(record, self.datefmt),
+            "level": record.levelname,
+            "message": record.getMessage(),
+            "logger": record.name,
+        }
+        if hasattr(record, "incident_id"):
+            log_record["incident_id"] = record.incident_id
+        if hasattr(record, "status"):
+            log_record["status"] = record.status
+        return json.dumps(log_record)
+
+
+logger = logging.getLogger("phase2.pipeline")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(JSONFormatter())
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
 
 
 def _stable_id(*parts: str, prefix: str = "") -> str:
@@ -147,6 +165,10 @@ def evaluate_envelope(
 
     if assessment.decision != "ACTIONABLE":
         status = "QUARANTINED" if assessment.decision == "QUARANTINED" else "SKIPPED"
+        logger.info(
+            "Incident rejected by policy",
+            extra={"incident_id": event.incident_id, "status": status},
+        )
         return Phase2Result(
             status=status,
             event_id=_stable_id(envelope.event_id, "phase2-result", prefix="evt_"),
@@ -174,6 +196,10 @@ def evaluate_envelope(
         memory,
         top_k=top_k,
         min_similarity=min_similarity,
+    )
+    logger.info(
+        "Incident processing succeeded",
+        extra={"incident_id": event.incident_id, "status": "SUCCEEDED"},
     )
     return Phase2Result(
         status="SUCCEEDED",
@@ -234,7 +260,9 @@ def process_dataset(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Filter and enrich a Phase 1 dataset")
-    parser.add_argument("--dataset", default="frontend_data/unified_master_dataset.json")
+    parser.add_argument(
+        "--dataset", default="frontend_data/unified_master_dataset.json"
+    )
     parser.add_argument("--output", default="frontend_data/phase2_enriched.json")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--min-similarity", type=float, default=0.65)

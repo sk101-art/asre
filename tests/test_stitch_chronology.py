@@ -1,12 +1,33 @@
 from phase1_processor import stitch_log_events
 
+
 def test_stitching_preserves_original_chronological_position():
     events = [
-        {"container": "order-service", "timestamp": "2026-08-15T12:00:01Z", "content": "java.lang.NullPointerException: user not found"},
-        {"container": "order-service", "timestamp": "2026-08-15T12:00:02Z", "content": "    at com.autosre.OrderService.process(OrderService.java:42)"},
-        {"container": "order-service", "timestamp": "2026-08-15T12:00:03Z", "content": "    at com.autosre.OrderService.run(OrderService.java:10)"},
-        {"container": "order-service", "timestamp": "2026-08-15T12:00:04Z", "content": "Payment verification starting for txn_123"},
-        {"container": "order-service", "timestamp": "2026-08-15T12:00:05Z", "content": "Order finalized successfully."}
+        {
+            "container": "order-service",
+            "timestamp": "2026-08-15T12:00:01Z",
+            "content": "java.lang.NullPointerException: user not found",
+        },
+        {
+            "container": "order-service",
+            "timestamp": "2026-08-15T12:00:02Z",
+            "content": "    at com.autosre.OrderService.process(OrderService.java:42)",
+        },
+        {
+            "container": "order-service",
+            "timestamp": "2026-08-15T12:00:03Z",
+            "content": "    at com.autosre.OrderService.run(OrderService.java:10)",
+        },
+        {
+            "container": "order-service",
+            "timestamp": "2026-08-15T12:00:04Z",
+            "content": "Payment verification starting for txn_123",
+        },
+        {
+            "container": "order-service",
+            "timestamp": "2026-08-15T12:00:05Z",
+            "content": "Order finalized successfully.",
+        },
     ]
 
     stitched = stitch_log_events(events)

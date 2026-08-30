@@ -119,12 +119,16 @@ class IncidentMemory:
                 f"health_check: {health.get('health_check', '')}",
                 "dependency_states: "
                 + json.dumps(health.get("dependency_states", {}), sort_keys=True),
-                f"average_cpu_percent: {sum(cpu_values) / len(cpu_values):.3f}"
-                if cpu_values
-                else "",
-                f"average_memory_percent: {sum(memory_values) / len(memory_values):.3f}"
-                if memory_values
-                else "",
+                (
+                    f"average_cpu_percent: {sum(cpu_values) / len(cpu_values):.3f}"
+                    if cpu_values
+                    else ""
+                ),
+                (
+                    f"average_memory_percent: {sum(memory_values) / len(memory_values):.3f}"
+                    if memory_values
+                    else ""
+                ),
                 f"correlated_chaos: {chaos}" if chaos else "",
             )
             if part.split(":", 1)[-1].strip()
@@ -155,7 +159,9 @@ class IncidentMemory:
         documents: list[str] = []
         metadatas: list[dict[str, Any]] = []
         accepted: list[Phase1Incident] = []
-        dataset_version = str((dataset.metadata or {}).get("dataset_version", "unknown"))
+        dataset_version = str(
+            (dataset.metadata or {}).get("dataset_version", "unknown")
+        )
 
         for incident in dataset.incidents:
             event = incident.incident_event
@@ -271,7 +277,7 @@ class IncidentMemory:
         target_service: str | None = None,
         query_target_service: str | None = None,
         top_k: int = 5,
-        min_similarity: float = 0.65,
+        min_similarity: float = 0.40,
     ) -> list[Phase2Match]:
         if not log_template.strip():
             raise ValueError("log_template cannot be blank")

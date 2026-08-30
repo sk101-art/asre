@@ -1,10 +1,14 @@
-import sys
 import os
+import sys
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from phase1_processor import stitch_log_events, preprocess_log_header, EXCEPTION_START_RE
 from drain3 import TemplateMiner
 from drain3.template_miner_config import TemplateMinerConfig
+
+from phase1_processor import (EXCEPTION_START_RE, preprocess_log_header,
+                              stitch_log_events)
+
 
 def test_stack_trace_stitching_and_template():
     events = [
@@ -14,7 +18,7 @@ def test_stack_trace_stitching_and_template():
             "level": "ERROR",
             "content": "java.lang.NullPointerException: Order payment token is null",
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-            "span_id": "00f067aa0ba902b7"
+            "span_id": "00f067aa0ba902b7",
         },
         {
             "container": "order-service",
@@ -22,7 +26,7 @@ def test_stack_trace_stitching_and_template():
             "level": "ERROR",
             "content": "\tat com.autosre.orderservice.OrderController.processOrder(OrderController.java:50)",
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-            "span_id": "00f067aa0ba902b7"
+            "span_id": "00f067aa0ba902b7",
         },
         {
             "container": "order-service",
@@ -30,7 +34,7 @@ def test_stack_trace_stitching_and_template():
             "level": "ERROR",
             "content": "\tat com.autosre.orderservice.OrderService.charge(OrderService.java:85)",
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-            "span_id": "00f067aa0ba902b7"
+            "span_id": "00f067aa0ba902b7",
         },
         {
             "container": "order-service",
@@ -38,8 +42,8 @@ def test_stack_trace_stitching_and_template():
             "level": "ERROR",
             "content": "\tat org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1089)",
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-            "span_id": "00f067aa0ba902b7"
-        }
+            "span_id": "00f067aa0ba902b7",
+        },
     ]
 
     stitched = stitch_log_events(events)
@@ -53,6 +57,7 @@ def test_stack_trace_stitching_and_template():
     header = preprocess_log_header(first["content"].split("\n")[0])
     res = miner.add_log_message(header)
     assert "NullPointerException" in res["template_mined"]
+
 
 def test_stitching_preserves_chronological_order_of_first_lines():
     # FIX M2: Interleaved logs from multiple containers must preserve first-line arrival order
@@ -80,7 +85,7 @@ def test_stitching_preserves_chronological_order_of_first_lines():
             "timestamp": "2026-08-15T10:00:03Z",
             "level": "INFO",
             "content": "Payment gateway ping OK",
-        }
+        },
     ]
 
     stitched = stitch_log_events(events)
@@ -99,22 +104,27 @@ def test_stitching_preserves_chronological_order_of_first_lines():
     assert stitched[2]["container"] == "payment-service"
     assert stitched[2]["timestamp"] == "2026-08-15T10:00:03Z"
 
+
 def test_stitching_under_load_does_not_disable():
     # FIX M1: When more than 50 exception blocks occur, stitching continues
     events = []
     for i in range(60):
-        events.append({
-            "container": "order-service",
-            "timestamp": f"2026-08-15T10:00:{i:02d}Z",
-            "level": "ERROR",
-            "content": f"java.lang.RuntimeException: Error number {i}"
-        })
-        events.append({
-            "container": "order-service",
-            "timestamp": f"2026-08-15T10:00:{i:02d}Z",
-            "level": "ERROR",
-            "content": f"\tat com.autosre.orderservice.Handler.run(Handler.java:{i})"
-        })
+        events.append(
+            {
+                "container": "order-service",
+                "timestamp": f"2026-08-15T10:00:{i:02d}Z",
+                "level": "ERROR",
+                "content": f"java.lang.RuntimeException: Error number {i}",
+            }
+        )
+        events.append(
+            {
+                "container": "order-service",
+                "timestamp": f"2026-08-15T10:00:{i:02d}Z",
+                "level": "ERROR",
+                "content": f"\tat com.autosre.orderservice.Handler.run(Handler.java:{i})",
+            }
+        )
 
     stitched = stitch_log_events(events)
     assert len(stitched) == 60
@@ -123,9 +133,14 @@ def test_stitching_under_load_does_not_disable():
         assert f"Error number {i}" in ev["content"]
         assert f"Handler.run(Handler.java:{i})" in ev["content"]
 
+
 def test_stricter_exception_start_regex():
     # FIX M1: Valid exception starts
     assert EXCEPTION_START_RE.search("java.lang.NullPointerException: foo")
-    assert EXCEPTION_START_RE.search("2026-08-15 ERROR [main] App - NullPointerException: boom")
-    assert EXCEPTION_START_RE.search("Caused by: java.sql.SQLException: connection reset")
+    assert EXCEPTION_START_RE.search(
+        "2026-08-15 ERROR [main] App - NullPointerException: boom"
+    )
+    assert EXCEPTION_START_RE.search(
+        "Caused by: java.sql.SQLException: connection reset"
+    )
     assert EXCEPTION_START_RE.search("RuntimeError: something broke")

@@ -6,7 +6,8 @@ from phase2.filtering import ActionabilityPolicy
 from phase2.memory import IncidentMemory
 from phase2.models import Phase1Dataset, Phase2InputEnvelope, Phase2Result
 from phase2.pipeline import build_input_envelopes, process_dataset
-from tests.phase2_test_support import FakeCollection, FakeEmbedder, sample_dataset
+from tests.phase2_test_support import (FakeCollection, FakeEmbedder,
+                                       sample_dataset)
 
 
 class OutputContractTests(unittest.TestCase):
@@ -26,7 +27,9 @@ class OutputContractTests(unittest.TestCase):
         Phase2Result.model_validate(serialized)
         self.assertEqual(report.indexed, 1)
         self.assertEqual(result.status, "SUCCEEDED")
-        self.assertEqual(result.incident_context.incident_event.target_service, "auth-service")
+        self.assertEqual(
+            result.incident_context.incident_event.target_service, "auth-service"
+        )
         self.assertEqual(result.retrieval.strategy, "NONE")
         self.assertTrue(result.correlation_id.startswith("trace_"))
         self.assertEqual(result.causation_id, result.source_event_id)

@@ -11,11 +11,16 @@ _UUID_RE = re.compile(
     re.IGNORECASE,
 )
 _HEX_RE = re.compile(r"\b0x[0-9a-f]+\b", re.IGNORECASE)
+_SECRET_RE = re.compile(
+    r"(?i)(api[_-]?key|secret|password|token|bearer|credentials?)[\s:=]+[\"']?[^\s\"',]+[\"']?",
+    re.IGNORECASE,
+)
 
 
 def normalize_template(value: str) -> str:
     """Return a stable representation without destroying error semantics."""
-    normalized = _UUID_RE.sub("<UUID>", value.strip())
+    normalized = _SECRET_RE.sub(r"\1 <REDACTED>", value.strip())
+    normalized = _UUID_RE.sub("<UUID>", normalized)
     normalized = _HEX_RE.sub("<HEX>", normalized)
     return _SPACE_RE.sub(" ", normalized).casefold()
 

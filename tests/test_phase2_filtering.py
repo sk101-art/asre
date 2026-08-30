@@ -48,8 +48,6 @@ class FilteringTests(unittest.TestCase):
         self.assertIn("service_not_running", result.reasons)
 
     def test_blank_template_is_quarantined_not_silently_dropped(self):
-        result = self.policy.assess(
-            incident_from(sample_dataset(template=" "))
-        )
+        result = self.policy.assess(incident_from(sample_dataset(template=" ")))
         self.assertEqual(result.decision, "QUARANTINED")
         self.assertTrue(result.reasons[0].startswith("missing_required_signal:"))

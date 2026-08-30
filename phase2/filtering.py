@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 from .models import ActionabilityAssessment, Phase1Incident
 
-
 _ERROR_TERMS = re.compile(
     r"\b(error|exception|failed|failure|timeout|refused|unavailable|"
     r"exhausted|deadlock|oom|out of memory|panic|fatal|denied)\b",
@@ -70,9 +69,9 @@ class ActionabilityPolicy:
         if priority_weight >= 0.15:
             reasons.append("elevated_priority")
 
-        occurrence_weight = min(
-            math.log1p(max(event.occurrence_count, 0)) / math.log1p(20), 1.0
-        ) * 0.12
+        occurrence_weight = (
+            min(math.log1p(max(event.occurrence_count, 0)) / math.log1p(20), 1.0) * 0.12
+        )
         signals["recurrence"] = occurrence_weight
         if event.occurrence_count >= 3:
             reasons.append("repeated_occurrence")
@@ -99,9 +98,7 @@ class ActionabilityPolicy:
 
         levels = {sample.level.upper() for sample in evidence.log_samples}
         level_weight = (
-            0.15
-            if levels & {"ERROR", "FATAL"}
-            else 0.08 if "WARN" in levels else 0.0
+            0.15 if levels & {"ERROR", "FATAL"} else 0.08 if "WARN" in levels else 0.0
         )
         signals["log_level"] = level_weight
         if level_weight:

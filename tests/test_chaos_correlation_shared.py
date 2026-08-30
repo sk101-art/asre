@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
+
 from utils import correlate_chaos_event
+
 
 def test_correlate_chaos_event_in_window_match():
     cluster_start = datetime(2026, 8, 15, 12, 5, 0, tzinfo=timezone.utc)
@@ -11,12 +13,13 @@ def test_correlate_chaos_event_in_window_match():
             "start_ts": "2026-08-15T12:04:00+00:00",
             "end_ts": "2026-08-15T12:07:00+00:00",
             "duration_s": 180.0,
-            "status": "injected"
+            "status": "injected",
         }
     ]
     res = correlate_chaos_event(cluster_start, cluster_end, "order-service", history)
     assert "cpu_throttle on order-service" in res
     assert "injected" in res
+
 
 def test_correlate_chaos_event_out_of_window_miss():
     cluster_start = datetime(2026, 8, 15, 13, 0, 0, tzinfo=timezone.utc)
@@ -28,11 +31,12 @@ def test_correlate_chaos_event_out_of_window_miss():
             "start_ts": "2026-08-15T12:00:00+00:00",
             "end_ts": "2026-08-15T12:02:00+00:00",
             "duration_s": 120.0,
-            "status": "recovered"
+            "status": "recovered",
         }
     ]
     res = correlate_chaos_event(cluster_start, cluster_end, "payment-service", history)
     assert res == ""
+
 
 def test_correlate_chaos_event_target_mismatch():
     cluster_start = datetime(2026, 8, 15, 12, 0, 30, tzinfo=timezone.utc)
@@ -44,11 +48,12 @@ def test_correlate_chaos_event_target_mismatch():
             "start_ts": "2026-08-15T12:00:00+00:00",
             "end_ts": "2026-08-15T12:02:00+00:00",
             "duration_s": 120.0,
-            "status": "injected"
+            "status": "injected",
         }
     ]
     res = correlate_chaos_event(cluster_start, cluster_end, "order-service", history)
     assert res == ""
+
 
 def test_correlate_chaos_event_empty_target_wildcard():
     cluster_start = datetime(2026, 8, 15, 12, 0, 30, tzinfo=timezone.utc)
@@ -60,7 +65,7 @@ def test_correlate_chaos_event_empty_target_wildcard():
             "start_ts": "2026-08-15T12:00:00+00:00",
             "end_ts": "2026-08-15T12:02:00+00:00",
             "duration_s": 120.0,
-            "status": "injected"
+            "status": "injected",
         }
     ]
     res = correlate_chaos_event(cluster_start, cluster_end, "order-service", history)

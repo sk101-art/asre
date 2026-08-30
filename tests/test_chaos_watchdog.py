@@ -1,12 +1,13 @@
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 from chaos_watchdog import reconcile_stale_chaos_events
-from utils import read_json_file, atomic_write_json
+from utils import atomic_write_json, read_json_file
+
 
 def test_reconcile_recovers_stale_injected_event(tmp_path, monkeypatch):
     history_file = str(tmp_path / "chaos_history.json")
-    
+
     # Event injected 20 minutes ago with 60s duration
     start_dt = datetime.now(timezone.utc) - timedelta(minutes=20)
     initial_events = [
@@ -19,7 +20,7 @@ def test_reconcile_recovers_stale_injected_event(tmp_path, monkeypatch):
             "end_ts": (start_dt + timedelta(seconds=60)).isoformat(),
             "params": {},
             "duration_s": 60.0,
-            "status": "injected"
+            "status": "injected",
         }
     ]
     atomic_write_json(history_file, initial_events)
@@ -27,10 +28,14 @@ def test_reconcile_recovers_stale_injected_event(tmp_path, monkeypatch):
     mock_recover = MagicMock()
     monkeypatch.setattr("chaos_orchestrator.recover_fault", mock_recover)
 
-    reconciled = reconcile_stale_chaos_events(history_filepath=history_file, grace_seconds=600.0)
+    reconciled = reconcile_stale_chaos_events(
+        history_filepath=history_file, grace_seconds=600.0
+    )
 
     assert reconciled == 1
-    mock_recover.assert_called_once_with("cpu_throttle", "order-service", scenario_id="scen-old")
+    mock_recover.assert_called_once_with(
+        "cpu_throttle", "order-service", scenario_id="scen-old"
+    )
 
     updated_history = read_json_file(history_file, [])
     assert len(updated_history) == 2
@@ -41,9 +46,10 @@ def test_reconcile_recovers_stale_injected_event(tmp_path, monkeypatch):
     assert rec_event["params"]["recovery"] == "watchdog"
     assert rec_event["params"]["original_event_id"] == "evt-stale-1"
 
+
 def test_reconcile_ignores_recent_injected_event(tmp_path, monkeypatch):
     history_file = str(tmp_path / "chaos_history.json")
-    
+
     # Event injected only 10 seconds ago
     start_dt = datetime.now(timezone.utc) - timedelta(seconds=10)
     initial_events = [
@@ -56,7 +62,7 @@ def test_reconcile_ignores_recent_injected_event(tmp_path, monkeypatch):
             "end_ts": (start_dt + timedelta(seconds=60)).isoformat(),
             "params": {"latency_ms": 200},
             "duration_s": 60.0,
-            "status": "injected"
+            "status": "injected",
         }
     ]
     atomic_write_json(history_file, initial_events)
@@ -64,7 +70,9 @@ def test_reconcile_ignores_recent_injected_event(tmp_path, monkeypatch):
     mock_recover = MagicMock()
     monkeypatch.setattr("chaos_orchestrator.recover_fault", mock_recover)
 
-    reconciled = reconcile_stale_chaos_events(history_filepath=history_file, grace_seconds=600.0)
+    reconciled = reconcile_stale_chaos_events(
+        history_filepath=history_file, grace_seconds=600.0
+    )
 
     assert reconciled == 0
     mock_recover.assert_not_called()
@@ -72,9 +80,10 @@ def test_reconcile_ignores_recent_injected_event(tmp_path, monkeypatch):
     updated_history = read_json_file(history_file, [])
     assert len(updated_history) == 1
 
+
 def test_reconcile_handles_recovery_failure_gracefully(tmp_path, monkeypatch):
     history_file = str(tmp_path / "chaos_history.json")
-    
+
     start_dt = datetime.now(timezone.utc) - timedelta(minutes=30)
     initial_events = [
         {
@@ -86,7 +95,7 @@ def test_reconcile_handles_recovery_failure_gracefully(tmp_path, monkeypatch):
             "end_ts": (start_dt + timedelta(seconds=30)).isoformat(),
             "params": {},
             "duration_s": 30.0,
-            "status": "injected"
+            "status": "injected",
         }
     ]
     atomic_write_json(history_file, initial_events)
@@ -97,7 +106,9 @@ def test_reconcile_handles_recovery_failure_gracefully(tmp_path, monkeypatch):
     monkeypatch.setattr("chaos_orchestrator.recover_fault", mock_broken_recover)
 
     # Should NOT raise exception
-    reconciled = reconcile_stale_chaos_events(history_filepath=history_file, grace_seconds=600.0)
+    reconciled = reconcile_stale_chaos_events(
+        history_filepath=history_file, grace_seconds=600.0
+    )
 
     assert reconciled == 1
     updated_history = read_json_file(history_file, [])
@@ -107,9 +118,10 @@ def test_reconcile_handles_recovery_failure_gracefully(tmp_path, monkeypatch):
     assert failed_event["params"]["recovery"] == "failed"
     assert "Docker daemon unreachable" in failed_event["params"]["error"]
 
+
 def test_reconcile_skips_already_completed_events(tmp_path, monkeypatch):
     history_file = str(tmp_path / "chaos_history.json")
-    
+
     start_dt = datetime.now(timezone.utc) - timedelta(hours=2)
     initial_events = [
         {
@@ -121,7 +133,7 @@ def test_reconcile_skips_already_completed_events(tmp_path, monkeypatch):
             "end_ts": (start_dt + timedelta(seconds=10)).isoformat(),
             "params": {},
             "duration_s": 10.0,
-            "status": "recovered"
+            "status": "recovered",
         }
     ]
     atomic_write_json(history_file, initial_events)
@@ -129,7 +141,9 @@ def test_reconcile_skips_already_completed_events(tmp_path, monkeypatch):
     mock_recover = MagicMock()
     monkeypatch.setattr("chaos_orchestrator.recover_fault", mock_recover)
 
-    reconciled = reconcile_stale_chaos_events(history_filepath=history_file, grace_seconds=600.0)
+    reconciled = reconcile_stale_chaos_events(
+        history_filepath=history_file, grace_seconds=600.0
+    )
 
     assert reconciled == 0
     mock_recover.assert_not_called()

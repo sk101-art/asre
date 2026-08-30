@@ -4,12 +4,11 @@ from pathlib import Path
 
 from llm_prompt_generator import build_prompt_payload
 from phase2.memory import IncidentMemory
-from phase2.models import Phase1Dataset
+from phase2.models import Phase1Dataset, Phase2BatchOutput
 from phase2.normalization import incident_fingerprint, normalize_template
 from phase2.pipeline import process_dataset
-from phase2.models import Phase2BatchOutput
-from tests.phase2_test_support import FakeCollection, FakeEmbedder, sample_dataset
-
+from tests.phase2_test_support import (FakeCollection, FakeEmbedder,
+                                       sample_dataset)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "unified_master_dataset_sample.json"
 
@@ -36,9 +35,7 @@ class ContractTests(unittest.TestCase):
     def test_highest_priority_incident_is_selected_even_if_input_is_unsorted(self):
         raw = load_fixture()
         lower = json.loads(json.dumps(raw["incidents"][0]))
-        lower["incident_event"].update(
-            incident_id="auth-service_2", priority_score=1.0
-        )
+        lower["incident_event"].update(incident_id="auth-service_2", priority_score=1.0)
         higher = raw["incidents"][0]
         higher["incident_event"]["priority_score"] = 90.0
         raw["incidents"] = [lower, higher]
