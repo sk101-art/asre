@@ -115,9 +115,11 @@ def backup_database(
     except ValueError:
         pass  # Good: b_dir is not inside source
 
-    if target.exists() or not b_dir.parent.exists():
+    if target.exists():
         print(f"Error: Invalid or existing backup destination: {target}")
         return None
+    # Ensure the destination parent exists (e.g. artifacts/ may be absent in CI).
+    b_dir.mkdir(parents=True, exist_ok=True)
 
     if dry_run:
         print(f"[DRY-RUN] Would create external backup from {source} to {target}")

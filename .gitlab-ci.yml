@@ -43,7 +43,9 @@ test-python:
   script:
     # Phase 2 CI is self-contained: only run Phase 2 tests. Phase 1 tests
     # require docker/drain3/aiodocker which are not installed here.
-    - pytest -v -q --junitxml=report.xml tests/phase2/
+    # The real-worker runtime test exercises the live model in a subprocess
+    # and is excluded from CI (run locally with: pytest -m runtime).
+    - pytest -v -q -m "not runtime" --junitxml=report.xml tests/phase2/
   artifacts:
     when: always
     reports:
