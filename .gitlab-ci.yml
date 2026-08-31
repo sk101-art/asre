@@ -41,7 +41,9 @@ test-python:
   before_script:
     - pip install --no-cache-dir -r requirements.txt
   script:
-    - pytest -v -q --junitxml=report.xml tests/
+    # Phase 2 CI is self-contained: only run Phase 2 tests. Phase 1 tests
+    # require docker/drain3/aiodocker which are not installed here.
+    - pytest -v -q --junitxml=report.xml tests/phase2/
   artifacts:
     when: always
     reports:
