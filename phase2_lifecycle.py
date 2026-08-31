@@ -63,6 +63,15 @@ def is_service_active(persist_dir: Path) -> bool:
         if not isinstance(lease_dir, str) or not lease_dir:
             return True
 
+        # Validate lease persist_dir matches requested persist_dir
+        try:
+            if Path(lease_dir).resolve() != Path(persist_dir).resolve():
+                # Lease points to a different directory - treat as stale for this directory
+                return False
+        except Exception:
+            # If resolution fails, fail closed
+            return True
+
         if lease_hostname == socket.gethostname():
             if psutil.pid_exists(lease_pid):
                 return True
@@ -96,6 +105,14 @@ def backup_database(
     b_dir = Path(dest_dir or BACKUP_DIR).resolve()
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     target = b_dir / f"backup_{timestamp}"
+
+    # Containment check: prevent backup directory from being placed inside the live Chroma directory
+    try:
+        b_dir.relative_to(source)
+        print(f"Error: Backup destination {b_dir} is inside the live database directory {source}. This would cause recursive copy/mutation.")
+        return None
+    except ValueError:
+        pass  # Good: b_dir is not inside source
 
     if target.exists() or not b_dir.parent.exists():
         print(f"Error: Invalid or existing backup destination: {target}")

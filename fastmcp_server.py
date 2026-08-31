@@ -8,7 +8,6 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import queue
-import sys
 import threading
 import traceback
 import uuid
@@ -277,27 +276,26 @@ class SupervisedWorkerManager:
 
 
 _worker_manager: SupervisedWorkerManager | None = None
-
-if mp.current_process().name == "MainProcess" and "pytest" not in sys.modules:
-    try:
-        _worker_manager = SupervisedWorkerManager()
-    except Exception as exc:
-        raise RuntimeError(f"Server startup failed: {exc}") from exc
+_worker_manager_lock = threading.Lock()
 
 
 def get_worker_manager() -> SupervisedWorkerManager:
+    """Get or create the worker manager (lazy initialization)."""
     global _worker_manager
     if _worker_manager is None:
-        _worker_manager = SupervisedWorkerManager()
+        with _worker_manager_lock:
+            if _worker_manager is None:
+                _worker_manager = SupervisedWorkerManager()
     return _worker_manager
 
 
 def shutdown_worker() -> None:
     """Maintenance mode: shut down worker process and close Chroma clients to allow lifecycle operations."""
     global _worker_manager
-    if _worker_manager is not None:
-        _worker_manager.stop_worker()
-        _worker_manager = None
+    with _worker_manager_lock:
+        if _worker_manager is not None:
+            _worker_manager.stop_worker()
+            _worker_manager = None
 
 
 atexit.register(shutdown_worker)

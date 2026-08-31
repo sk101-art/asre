@@ -85,25 +85,25 @@ The Auto-SRE platform is an event-driven, containerized microservices platform b
 ## 4. Test Suite & Validation Gates Inventory
 
 ### A. Python Regression Test Suites (`tests/` — 61 Tests Total)
-* `tests/test_atomic_durability.py`: Verifies `flush()` and `os.fsync()` execution before `os.replace()`.
-* `tests/test_atomic_writes.py`: Validates atomic operations, persistent lock retention, and shared correlation.
-* `tests/test_chaos_correlation_shared.py`: Unit-tests `correlate_chaos_event()` across window, target, and wildcard scenarios.
-* `tests/test_chaos_history_contract.py`: Validates `CHAOS_EVENT_SCHEMA` structure, concurrency, and legacy migration.
-* `tests/test_chaos_watchdog.py`: Tests watchdog reconciliation for stale injected events and recovery error handling.
-* `tests/test_drain_reset_effective.py`: Verifies Drain3 version migration, state unlinking, and local miner instantiation.
-* `tests/test_health_score.py`: Verifies dead container zero-scoring and dynamic topology dependency derivation.
-* `tests/test_lock_race.py`: Multiprocessing concurrency race validation ensuring exact event counts across workers.
-* `tests/test_masking.py`: Stack trace masking and class name preservation.
-* `tests/test_noise_filter.py`, `test_rabbitmq_noise_filter.py`, `test_redis_noise_filter.py`: Lifecycle noise suppression.
-* `tests/test_priority_score.py`: Multi-factor incident priority score calculations.
-* `tests/test_schema.py`, `test_schema_contract.py`: Pydantic v2 data contract validation against frozen fixtures.
-* `tests/test_severity_bucket.py`: Incident severity classification thresholds.
-* `tests/test_stack_trace_stitching.py`, `test_stitch_chronology.py`: Multi-line exception stitching and arrival chronology preservation.
-* `tests/test_tc_injection_guard.py`: Input validation bounds preventing command injection in traffic control faults.
-* `tests/test_telemetry_dedup.py`: Docker RFC3339 timestamp parsing, nanosecond dedup preservation, and hash seeding.
-* `tests/test_timestamp_parsing.py`: Resilient ISO-8601 parsing across pathological timestamp formats.
-* `tests/test_topology_single_source.py`: Verifies single-source topology extraction from `docker-compose.yml`.
-* `tests/test_trace_extraction.py`: W3C header, JSON key, Logback pattern, and OTel key-value trace extraction.
+* `tests/phase1/test_atomic_durability.py`: Verifies `flush()` and `os.fsync()` execution before `os.replace()`.
+* `tests/phase1/test_atomic_writes.py`: Validates atomic operations, persistent lock retention, and shared correlation.
+* `tests/phase1/test_chaos_correlation_shared.py`: Unit-tests `correlate_chaos_event()` across window, target, and wildcard scenarios.
+* `tests/phase1/test_chaos_history_contract.py`: Validates `CHAOS_EVENT_SCHEMA` structure, concurrency, and legacy migration.
+* `tests/phase1/test_chaos_watchdog.py`: Tests watchdog reconciliation for stale injected events and recovery error handling.
+* `tests/phase1/test_drain_reset_effective.py`: Verifies Drain3 version migration, state unlinking, and local miner instantiation.
+* `tests/phase1/test_health_score.py`: Verifies dead container zero-scoring and dynamic topology dependency derivation.
+* `tests/phase1/test_lock_race.py`: Multiprocessing concurrency race validation ensuring exact event counts across workers.
+* `tests/phase1/test_masking.py`: Stack trace masking and class name preservation.
+* `tests/phase1/test_noise_filter.py`, `tests/phase1/test_rabbitmq_noise_filter.py`, `tests/phase1/test_redis_noise_filter.py`: Lifecycle noise suppression.
+* `tests/phase1/test_priority_score.py`: Multi-factor incident priority score calculations.
+* `tests/phase1/test_schema.py`, `tests/phase1/test_schema_contract.py`: Pydantic v2 data contract validation against frozen fixtures.
+* `tests/phase1/test_severity_bucket.py`: Incident severity classification thresholds.
+* `tests/phase1/test_stack_trace_stitching.py`, `tests/phase1/test_stitch_chronology.py`: Multi-line exception stitching and arrival chronology preservation.
+* `tests/phase1/test_tc_injection_guard.py`: Input validation bounds preventing command injection in traffic control faults.
+* `tests/phase1/test_telemetry_dedup.py`: Docker RFC3339 timestamp parsing, nanosecond dedup preservation, and hash seeding.
+* `tests/phase1/test_timestamp_parsing.py`: Resilient ISO-8601 parsing across pathological timestamp formats.
+* `tests/phase1/test_topology_single_source.py`: Verifies single-source topology extraction from `docker-compose.yml`.
+* `tests/phase1/test_trace_extraction.py`: W3C header, JSON key, Logback pattern, and OTel key-value trace extraction.
 
 ### B. Static & Runtime Acceptance Gates (`validate_10.py` — 28 Static / 37 Total Gates)
 * **Static Gates (28):**

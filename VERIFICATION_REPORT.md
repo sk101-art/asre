@@ -138,9 +138,9 @@ Every Critical defect (C1–C6) is backed by dedicated regression tests and stat
 
 - [x] **FIX C1 (Direct-Port Auth Bypass & Header Anti-Spoofing):** Backed by `downstream_security_deps` gate, `JwtValidationFilterTest.java`, `InternalAuthFilterTest.java`, and `OrderControllerTest.java`.
 - [x] **FIX C2 (Infra Exposure & Redis Auth):** Backed by `compose_ports_loopback` and `redis_requirepass` static gates.
-- [x] **FIX C3 (Lock File Race):** Backed by `tests/test_lock_race.py` (2 concurrent multiprocessing workers writing 100 items each) and `lock_file_never_deleted` gate.
-- [x] **FIX C4 (Durable Atomic Writes):** Backed by `tests/test_atomic_durability.py` (call order verification of fsync before replace) and `atomic_write_has_fsync` gate.
-- [x] **FIX C5 (Drain3 Invalidation):** Backed by `tests/test_drain_reset_effective.py` (state deletion, version metadata write, and local miner instantiation).
+- [x] **FIX C3 (Lock File Race):** Backed by `tests/phase1/test_lock_race.py` (2 concurrent multiprocessing workers writing 100 items each) and `lock_file_never_deleted` gate.
+- [x] **FIX C4 (Durable Atomic Writes):** Backed by `tests/phase1/test_atomic_durability.py` (call order verification of fsync before replace) and `atomic_write_has_fsync` gate.
+- [x] **FIX C5 (Drain3 Invalidation):** Backed by `tests/phase1/test_drain_reset_effective.py` (state deletion, version metadata write, and local miner instantiation).
 - [x] **FIX C6 (Fail-Closed Chaos):** Backed by `run_scripts_fail_closed` gate and `.env.example` validation.
 
 **Final Verdict:** **READY FOR PHASE 2 LOCK**

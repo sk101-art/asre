@@ -60,7 +60,7 @@ A comprehensive hardening cycle resolved 23 audited defect IDs across the platfo
 
 ### 🧪 Testing & Validation
 * **Automated Regression Test Suite**: Implemented 8 new test modules covering concurrency races, fsync durability, Drain3 resetting, stack trace chronology, chaos correlation, watchdog recovery, dead container scoring, and command injection guards (`61/61` pytest tests passing).
-  * *Files:* `tests/test_lock_race.py`, `tests/test_atomic_durability.py`, `tests/test_drain_reset_effective.py`, `tests/test_stitch_chronology.py`, `tests/test_chaos_correlation_shared.py`, `tests/test_chaos_watchdog.py`, `tests/test_health_score.py`, `tests/test_tc_injection_guard.py`, `tests/test_telemetry_dedup.py`.
+  * *Files:* `tests/phase1/test_lock_race.py`, `tests/phase1/test_atomic_durability.py`, `tests/phase1/test_drain_reset_effective.py`, `tests/phase1/test_stitch_chronology.py`, `tests/phase1/test_chaos_correlation_shared.py`, `tests/phase1/test_chaos_watchdog.py`, `tests/phase1/test_health_score.py`, `tests/phase1/test_tc_injection_guard.py`, `tests/phase1/test_telemetry_dedup.py`.
 * **Acceptance Gates**: Expanded static gate validator to 28 static gates and 37 total acceptance gates (`validate_10.py`).
   * *Files:* `validate_10.py`.
 
@@ -160,10 +160,10 @@ A comprehensive hardening cycle resolved 23 audited defect IDs across the platfo
 ### 4. FIX H7 — Autonomous Chaos Recovery Watchdog & Graceful Signal Handling
 * **Defect:** Abrupt exit or crash during chaos execution left orphan faults in containers and dangling unrecovered events in `chaos_history.json`.
 * **Fix:**
-  * Implemented [`chaos_watchdog.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_watchdog.py) with `reconcile_stale_chaos_events()` reconciling unrecovered faults older than `start_ts + duration_s + 600s grace`.
-  * Added `--reconcile` CLI flag to [`chaos_orchestrator.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_orchestrator.py).
-  * Added SIGINT/SIGTERM graceful shutdown handlers and pre-scenario watchdog reconciliation in [`chaos_scenarios.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_scenarios.py).
-  * Created unit test suite [`tests/test_chaos_watchdog.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/tests/test_chaos_watchdog.py) verifying stale recovery, recent event ignoring, and resilient failure handling.
+  * Implemented `chaos_watchdog.py` with `reconcile_stale_chaos_events()` reconciling unrecovered faults older than `start_ts + duration_s + 600s grace`.
+  * Added `--reconcile` CLI flag to `chaos_orchestrator.py`.
+  * Added SIGINT/SIGTERM graceful shutdown handlers and pre-scenario watchdog reconciliation in `chaos_scenarios.py`.
+  * Created unit test suite `tests/phase1/test_chaos_watchdog.py` verifying stale recovery, recent event ignoring, and resilient failure handling.
 
 ### 5. FIX M8 — Sockets & Broker Connections Leaks Closed in `chaos_orchestrator.py`
 * **Defect:** Probe socket in `get_service_url()` and RabbitMQ connection in `rabbitmq_backlog` leaked descriptors on error paths.
@@ -172,7 +172,7 @@ A comprehensive hardening cycle resolved 23 audited defect IDs across the platfo
 ### 6. FIX M10 — Directory-Agnostic File Resolution via `project_path`
 * **Defect:** CWD-relative file paths broke daemons and CLI tools executed from subdirectories or external working dirs.
 * **Fix:**
-  * Introduced `PROJECT_ROOT` and `project_path(*parts)` helper in [`utils.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/utils.py).
+  * Introduced `PROJECT_ROOT` and `project_path(*parts)` helper in `utils.py`.
   * Converted all `frontend_data/...` and `docker-compose.yml` paths to `project_path` in `continuous_telemetry.py`, `frontend_data_sync.py`, `monitor_ram.py`, `phase1_processor.py`, `package_ml_dataset.py`, `chaos_scenarios.py`, and `chaos_watchdog.py`.
 
 ---
@@ -185,7 +185,7 @@ A comprehensive hardening cycle resolved 23 audited defect IDs across the platfo
   * `compute_container_health_score()` immediately returns `0.0` for containers with status `exited` or `dead`.
   * Applied `-50.0` penalty for `health == "unhealthy"`, causing degraded health score.
   * Deleted hardcoded `SERVICE_DEPENDENCIES` dict and wired dynamic, cached `parse_docker_compose_topology()` single-source dependency resolution.
-  * Added unit test suite [`tests/test_health_score.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/tests/test_health_score.py) proving dead containers return `0.0` and report `unhealthy` dependency status.
+  * Added unit test suite `tests/phase1/test_health_score.py` proving dead containers return `0.0` and report `unhealthy` dependency status.
 
 ### 2. FIX H5 & FIX M7 — Docker-Timestamp Log Ingestion, Storm Dedup & Reduced Write Amplification
 * **Defect:** Lines without timestamps were truncated to the same second, suppressing high-volume error storms into a single event; restarts re-ingested duplicate logs; tail saturation was silent; events exceeded 8000 chars.
@@ -194,22 +194,22 @@ A comprehensive hardening cycle resolved 23 audited defect IDs across the platfo
   * Computed SHA256 log hash incorporating nanosecond timestamps so identical error storm lines are preserved.
   * Added `seed_seen_log_hashes_from_file()` to seed up to 500 existing event hashes on daemon startup, preventing duplicate ingestion on restart.
   * Added saturation warning log when `len(raw_logs) == 100`.
-  * Capped event content length at 2000 chars (down from 8000) and `MAX_EVENTS` at 2000 (down from 5000) in [`continuous_telemetry.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/continuous_telemetry.py).
-  * Added unit test suite [`tests/test_telemetry_dedup.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/tests/test_telemetry_dedup.py).
+  * Capped event content length at 2000 chars (down from 8000) and `MAX_EVENTS` at 2000 (down from 5000) in `continuous_telemetry.py`.
+  * Added unit test suite `tests/phase1/test_telemetry_dedup.py`.
 
 ---
 
 ## 🛡️ Adversarial Audit Hardening — Phase 5 Fixes (Automated Regression Tests & Static Gates)
 
 ### 1. New Python Regression Test Suites (`tests/`)
-* **`tests/test_lock_race.py`**: Spawned 2 concurrent `multiprocessing.Process` workers recording 100 events each against a temporary chaos history file; verified final history has exactly 200 items.
-* **`tests/test_atomic_durability.py`**: Verified call ordering ensuring `f.flush()` and `os.fsync()` occur strictly before `os.replace()`.
-* **`tests/test_drain_reset_effective.py`**: Verified obsolete Drain3 state files are unlinked, version metadata headers rewritten, and local `TemplateMiner` initialized strictly after version check.
-* **`tests/test_stitch_chronology.py`**: Verified multi-line exception stack trace blocks maintain their initial chronological arrival order rather than being appended to the tail.
-* **`tests/test_chaos_correlation_shared.py`**: Validated `correlate_chaos_event()` across in-window match (+/- 300s), out-of-window miss, service mismatch, and wildcard targets.
-* **`tests/test_chaos_watchdog.py`**: Verified watchdog reconciliation for stale injected events, active grace periods, and failed recoveries.
-* **`tests/test_health_score.py`**: Verified exited/dead containers score `0.0` and map to `unhealthy` dependency status.
-* **`tests/test_tc_injection_guard.py`**: Verified input validation bounds on `tc netem` latency (1..10000ms) and RabbitMQ backlog queue size (1..100000), preventing shell command injection.
+* **`tests/phase1/test_lock_race.py`**: Spawned 2 concurrent `multiprocessing.Process` workers recording 100 events each against a temporary chaos history file; verified final history has exactly 200 items.
+* **`tests/phase1/test_atomic_durability.py`**: Verified call ordering ensuring `f.flush()` and `os.fsync()` occur strictly before `os.replace()`.
+* **`tests/phase1/test_drain_reset_effective.py`**: Verified obsolete Drain3 state files are unlinked, version metadata headers rewritten, and local `TemplateMiner` initialized strictly after version check.
+* **`tests/phase1/test_stitch_chronology.py`**: Verified multi-line exception stack trace blocks maintain their initial chronological arrival order rather than being appended to the tail.
+* **`tests/phase1/test_chaos_correlation_shared.py`**: Validated `correlate_chaos_event()` across in-window match (+/- 300s), out-of-window miss, service mismatch, and wildcard targets.
+* **`tests/phase1/test_chaos_watchdog.py`**: Verified watchdog reconciliation for stale injected events, active grace periods, and failed recoveries.
+* **`tests/phase1/test_health_score.py`**: Verified exited/dead containers score `0.0` and map to `unhealthy` dependency status.
+* **`tests/phase1/test_tc_injection_guard.py`**: Verified input validation bounds on `tc netem` latency (1..10000ms) and RabbitMQ backlog queue size (1..100000), preventing shell command injection.
 
 ### 2. Extended Static & Acceptance Gates in `validate_10.py` (28 Static Gates Total)
 * **`compose_no_fallback_creds`**: Fails if `docker-compose.yml` matches `r'\$\{[A-Z_]*(PASSWORD|PASS|SECRET|USER)[A-Z_]*:-'`.
@@ -249,15 +249,15 @@ A comprehensive hardening cycle resolved 23 audited defect IDs across the platfo
       "status": "str (injected|recovered|failed)"
     }
     ```
-  * Added `record_chaos_event()` in [`utils.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/utils.py) wrapped in `file_lock_context` and `atomic_write_json`.
-  * Migrated [`chaos_orchestrator.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_orchestrator.py) and [`chaos_scenarios.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_scenarios.py) to write through `record_chaos_event()`.
-  * Updated dataset builder [`package_ml_dataset.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/package_ml_dataset.py) and validator [`validate_10.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/validate_10.py) to parse the unified format.
-  * Added test coverage: [`test_chaos_history_contract.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/tests/test_chaos_history_contract.py).
+  * Added `record_chaos_event()` in `utils.py` wrapped in `file_lock_context` and `atomic_write_json`.
+  * Migrated `chaos_orchestrator.py` and `chaos_scenarios.py` to write through `record_chaos_event()`.
+  * Updated dataset builder `package_ml_dataset.py` and validator `validate_10.py` to parse the unified format.
+  * Added test coverage: `tests/phase1/test_chaos_history_contract.py`.
 
 ### 2. Chaos Endpoints Security & Isolation (GAP 2)
 * **Goal:** Prevent public exposure of chaos injection endpoints via API Gateway and mandate token validation.
 * **Changes:**
-  * Added `.pathMatchers("/chaos/**").denyAll()` in [`GatewaySecurityConfig.java`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/api-gateway/src/main/java/com/ecommerce/gateway/config/GatewaySecurityConfig.java).
+  * Added `.pathMatchers("/chaos/**").denyAll()` in `GatewaySecurityConfig.java`.
   * Updated `ChaosController.java` in all 4 microservices (`api-gateway`, `auth-service`, `order-service`, `payment-service`) with:
     * `@ConditionalOnProperty(name = "chaos.enabled", havingValue = "true", matchIfMissing = false)`
     * `X-Chaos-Token` header check against `chaos.token` (fails with `403 Forbidden` if missing/invalid).
@@ -267,59 +267,59 @@ A comprehensive hardening cycle resolved 23 audited defect IDs across the platfo
 ### 3. Docker Compose & Environment Hardening (GAP 8 & GAP 3)
 * **Goal:** Remove default hardcoded secrets and disable chaos mode by default.
 * **Changes:**
-  * Updated [`docker-compose.yml`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/docker-compose.yml):
+  * Updated `docker-compose.yml`:
     * `CHAOS_ENABLED: "${ENABLE_CHAOS:-false}"`
     * `CHAOS_SECRET: "${CHAOS_SECRET:?CHAOS_SECRET must be set in .env}"` (required-variable pattern — stack refuses to start without an explicit secret)
     * `JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be set in .env}"`
-  * Added `CHAOS_SECRET` to committed [`.env.example`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/.env.example).
-  * In [`chaos_orchestrator.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_orchestrator.py), replaced hardcoded credentials with `os.environ.get("RABBITMQ_DEFAULT_USER", "guest")` and `os.environ.get("RABBITMQ_DEFAULT_PASS", "guest")`.
+  * Added `CHAOS_SECRET` to committed `.env.example`.
+  * In `chaos_orchestrator.py`, replaced hardcoded credentials with `os.environ.get("RABBITMQ_DEFAULT_USER", "guest")` and `os.environ.get("RABBITMQ_DEFAULT_PASS", "guest")`.
 
 ### 4. Dataset Lineage & Versioning (GAP 7)
 * **Goal:** Provide provenance and reproducibility for ML training and LLM RCA dataset.
 * **Changes:**
-  * Added `DatasetMeta` model to [`phase1_schema.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/phase1_schema.py) (`dataset_version`, `processor_version`, `git_sha`, `source_files`, `schema_version`).
-  * Updated [`package_ml_dataset.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/package_ml_dataset.py) to automatically record dataset metadata on export.
+  * Added `DatasetMeta` model to `phase1_schema.py` (`dataset_version`, `processor_version`, `git_sha`, `source_files`, `schema_version`).
+  * Updated `package_ml_dataset.py` to automatically record dataset metadata on export.
 
 ### 5. Prometheus & Grafana Provisioning (GAP 4)
 * **Goal:** Auto-provision Prometheus datasource and dashboards upon container launch.
 * **Changes:**
-  * Created [`grafana/provisioning/datasources/prometheus.yml`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/grafana/provisioning/datasources/prometheus.yml).
-  * Created [`grafana/provisioning/dashboards/default.yml`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/grafana/provisioning/dashboards/default.yml).
-  * Created [`grafana/provisioning/dashboards/system-overview.json`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/grafana/provisioning/dashboards/system-overview.json) (HTTP 5xx rate, JVM Heap memory, p95 latency, live thread count).
+  * Created `grafana/provisioning/datasources/prometheus.yml`.
+  * Created `grafana/provisioning/dashboards/default.yml`.
+  * Created `grafana/provisioning/dashboards/system-overview.json` (HTTP 5xx rate, JVM Heap memory, p95 latency, live thread count).
 
 ### 6. Acceptance Gates & Validator Consolidation (GAP 6)
 * **Goal:** Eliminate duplicate validators.
 * **Changes:**
-  * Standardized on [`validate_10.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/validate_10.py) covering 18 static gates.
-  * Created [`validate.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/validate.py) as a lightweight compatibility forwarder.
+  * Standardized on `validate_10.py` covering 18 static gates.
+  * Created `validate.py` as a lightweight compatibility forwarder.
 
 ### 7. 13-Fault Catalog & Honest SQL Lock Audit Trail (GAP 5)
 * **Goal:** Ensure all 13 chaos faults are supported and accurately logged.
 * **Changes:**
-  * Added `network_latency` to `FAULTS_CATALOG` in [`chaos_scenarios.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_scenarios.py) and [`chaos_orchestrator.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_orchestrator.py).
+  * Added `network_latency` to `FAULTS_CATALOG` in `chaos_scenarios.py` and `chaos_orchestrator.py`.
   * For `http_sql_lock`, explicitly marked recovery status as `recovered` with `recovery_type: "passive"`.
 
 ### 8. Load Generator Fallback Path & Security (GAP 9)
 * **Goal:** Fix fallback routes and attach security credentials to chaos injection triggers.
 * **Changes:**
-  * Explicitly configured `gateway_path` and `direct_path` for all endpoints in [`load_generator.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/load_generator.py).
+  * Explicitly configured `gateway_path` and `direct_path` for all endpoints in `load_generator.py`.
   * Added `X-Chaos-Token` header for simulated chaos triggers.
 
 ### 9. Logging Standardization & Hygiene (GAP 10)
 * **Goal:** Structured JSON logging across all backend Python scripts.
 * **Changes:**
-  * Added `get_logger(name)` in [`utils.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/utils.py).
-  * Migrated [`chaos_orchestrator.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_orchestrator.py), [`chaos_scenarios.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/chaos_scenarios.py), [`load_generator.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/load_generator.py), [`monitor_ram.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/monitor_ram.py), and [`package_ml_dataset.py`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/package_ml_dataset.py).
+  * Added `get_logger(name)` in `utils.py`.
+  * Migrated `chaos_orchestrator.py`, `chaos_scenarios.py`, `load_generator.py`, `monitor_ram.py`, and `package_ml_dataset.py`.
   * Updated `.gitignore` and `validate_10.py` to prevent tracking `.log` files.
 
 ### 10. Security Tests, Hardware Guardrails & Handoff Documentation
 * **Goal:** Verify Chaos token security via automated tests, prevent out-of-memory lockups on 16GB host machines, enable kernel netem capabilities, and finalize Phase 2 contracts.
 * **Changes:**
   * Added `ChaosControllerSecurityTest.java` across all 4 microservices (`auth-service`, `api-gateway`, `order-service`, `payment-service`) testing missing token, invalid token, and valid token access.
-  * Added RAM pre-flight guardrail in [`run.ps1`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/run.ps1) and [`run.sh`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/run.sh) (warning when available memory < 6GB).
-  * Added security warning in [`run.ps1`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/run.ps1) and [`run.sh`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/run.sh) when default `CHAOS_SECRET` is used with `ENABLE_CHAOS=true`.
-  * Added `cap_add: - NET_ADMIN` to all 4 microservices in [`docker-compose.yml`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/docker-compose.yml) to enable the 13th chaos fault (`network_latency` via `tc netem`).
-  * Updated [`phase2expectations.txt`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/phase2expectations.txt) and [`ML_HANDOVER_AND_ENGINE_GUIDE.md`](file:///c:/Users/sujay/Downloads/complex/auto-sre-platform/ML_HANDOVER_AND_ENGINE_GUIDE.md) documenting `DatasetMeta`, lineage fields for ChromaDB fingerprinting, and unified chaos history format.
+  * Added RAM pre-flight guardrail in `run.ps1` and `run.sh` (warning when available memory < 6GB).
+  * Added security warning in `run.ps1` and `run.sh` when default `CHAOS_SECRET` is used with `ENABLE_CHAOS=true`.
+  * Added `cap_add: - NET_ADMIN` to all 4 microservices in `docker-compose.yml` to enable the 13th chaos fault (`network_latency` via `tc netem`).
+  * Updated `phase2expectations.txt` and `ML_HANDOVER_AND_ENGINE_GUIDE.md` documenting `DatasetMeta`, lineage fields for ChromaDB fingerprinting, and unified chaos history format.
 
 ---
 

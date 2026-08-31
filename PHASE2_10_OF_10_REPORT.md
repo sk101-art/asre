@@ -44,11 +44,18 @@ Phase 2 incident memory and retrieval services have undergone comprehensive arch
 - **Schema Drift**: 0 drift detected
 
 ### Test Counts & Quality Gates
+
+#### Phase 1 (Isolated Environment)
+- **Python Regression Tests**: 49 tests PASSED (all Phase 1 tests in `tests/phase1/`)
+- **Drain3 Behavioral Baseline**: 1 PASSED (pickle snapshot skipped/blocked)
+- **Static Gates**: 28/28 PASSED
+
+#### Phase 2 (Isolated Environment)
 - **Deterministic Timeout Tests**: 12/12 PASSED (includes lazy recovery, stop_worker cleanup, and import failure checks)
 - **Database Lifecycle Tests**: 10/10 PASSED (includes active/stale lease rejection, destination collision, count mismatch rollback, and lock exclusivity checks)
 - **E2E Pipeline / Contract Tests**: 1/1 PASSED (includes secret redaction and schema-drift verification)
-- **Drain3 Behavioral Baseline**: 1 PASSED (pickle snapshot skipped/blocked)
-- **Total Tests Run**: 24 PASSED (1 skipped)
+- **MCP Worker Runtime Tests**: 3/3 PASSED
+- **Total Phase 2 Tests**: 35 PASSED
 - **Phase 2 Code Coverage**: **95.33%** (exceeds the 90% threshold gate)
 
 ### Benchmark Metrics (Isolated Run)
