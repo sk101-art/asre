@@ -1,5 +1,4 @@
 import os
-import sys
 
 
 def test_topology_single_source_contract():

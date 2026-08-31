@@ -1,6 +1,5 @@
 import os
 import re
-import sys
 
 
 def test_chaos_scenarios_uses_file_lock_and_os_replace():

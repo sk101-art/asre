@@ -1,7 +1,5 @@
 import unittest
 from unittest.mock import patch, MagicMock
-from pathlib import Path
-import json
 
 from phase2.schema import main
 

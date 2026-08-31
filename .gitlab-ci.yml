@@ -27,7 +27,7 @@ lint:
   stage: lint
   image: python:3.11-slim
   before_script:
-    - pip install --no-cache-dir -r requirements.txt
+    - pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
   script:
     - ruff check .
     - mypy --config-file pyproject.toml chaos_orchestrator.py phase1_processor.py package_ml_dataset.py validate_10.py

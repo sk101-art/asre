@@ -50,8 +50,8 @@ def verify_schema_drift() -> bool:
 
             if committed_json != generated_json:
                 print(f"SCHEMA DRIFT DETECTED in {filename}:")
-                print(f"  Committed contract does not match regenerated schema.")
-                print(f"  Run: python -m phase2.schema --output-dir contracts")
+                print("  Committed contract does not match regenerated schema.")
+                print("  Run: python -m phase2.schema --output-dir contracts")
                 drift_detected = True
 
     # Additionally verify Phase 1 / Phase 2 model field contracts against fixture

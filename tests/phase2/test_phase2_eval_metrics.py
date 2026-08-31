@@ -5,7 +5,6 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-import phase2_eval
 from phase2_eval import EVAL_CASES, calculate_mrr, calculate_ndcg, run_evaluation
 
 

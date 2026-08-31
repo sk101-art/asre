@@ -224,12 +224,12 @@ def frames_for(container: str, entry_method: str, extra=None):
     pkg = PKG[container]
     base = [
         f"{pkg}.{entry_method}",
-        f"java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)",
-        f"org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:255)",
-        f"org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:885)",
-        f"org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:174)",
-        f"org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:63)",
-        f"java.base/java.lang.Thread.run(Thread.java:840)",
+        "java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)",
+        "org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:255)",
+        "org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:885)",
+        "org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:174)",
+        "org.apache.tomcat.util.threads.TaskThread$WrappingRunnable.run(TaskThread.java:63)",
+        "java.base/java.lang.Thread.run(Thread.java:840)",
     ]
     if extra:
         base = extra + base
@@ -532,7 +532,7 @@ def sc_pause_container(t0: datetime, target: str):
                 app_error(dep, dt, "Unhandled exception: Unable to connect to Redis (session cache unavailable)", st)
             elif target == "rabbitmq":
                 st = stack("org.springframework.amqp.AmqpConnectException",
-                           f"java.net.ConnectException: Connection refused to rabbitmq:5672 (container paused)",
+                           "java.net.ConnectException: Connection refused to rabbitmq:5672 (container paused)",
                            frames_for(dep, "service.OrderEventPublisher.publish(OrderEventPublisher.java:55)"))
                 app_error(dep, dt, "Unhandled exception: AMQP connection refused while publishing order event", st)
             else:  # otel-collector paused

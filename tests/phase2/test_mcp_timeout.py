@@ -12,8 +12,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from fastmcp_server import (SupervisedWorkerManager, WorkerInitError,
-                            handle_worker_request)
+from fastmcp_server import (SupervisedWorkerManager, handle_worker_request)
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +240,6 @@ class TestWorkerFailureModes(unittest.TestCase):
         try:
             old_process = manager.process
             self.assertIsNotNone(old_process)
-            old_pid = old_process.pid
             res = manager.execute_request("health", {}, timeout_seconds=15.0)
             self.assertIn("RequestIDMismatch", res.get("error", ""))
             self.assertIsNone(manager.process)  # Lazy restart: reset to None

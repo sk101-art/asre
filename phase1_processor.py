@@ -31,7 +31,6 @@ PROCESSOR_VERSION = 2
 # ==========================================
 config = TemplateMinerConfig()
 config.drain_max_clusters = 10000
-config.drain_max_node_depth = 4
 config.drain_max_children = 256
 
 config.masking_instructions = [
