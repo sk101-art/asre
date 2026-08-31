@@ -66,8 +66,9 @@ def is_service_active(persist_dir: Path) -> bool:
         # Validate lease persist_dir matches requested persist_dir
         try:
             if Path(lease_dir).resolve() != Path(persist_dir).resolve():
-                # Lease points to a different directory - treat as stale for this directory
-                return False
+                # This lease path is derived from persist_dir, so different
+                # contents indicate corruption or tampering. Fail closed.
+                return True
         except Exception:
             # If resolution fails, fail closed
             return True

@@ -281,5 +281,34 @@ class TestWorkerFailureModes(unittest.TestCase):
         importlib.reload(fastmcp_server)
 
 
+class TestServerStartup(unittest.TestCase):
+    def test_main_initializes_before_serving_and_always_shuts_down(self):
+        """Production startup must establish readiness before mcp.run accepts traffic."""
+        import fastmcp_server as server
+        from unittest.mock import patch
+
+        events = []
+        with (
+            patch.object(
+                server,
+                "get_worker_manager",
+                side_effect=lambda: events.append("initialized"),
+            ),
+            patch.object(
+                server.mcp,
+                "run",
+                side_effect=lambda **_kwargs: events.append("serving"),
+            ),
+            patch.object(
+                server,
+                "shutdown_worker",
+                side_effect=lambda: events.append("shutdown"),
+            ),
+        ):
+            server.main()
+
+        self.assertEqual(events, ["initialized", "serving", "shutdown"])
+
+
 if __name__ == "__main__":
     unittest.main()

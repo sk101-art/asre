@@ -135,6 +135,25 @@ class TestPhase2Lifecycle(unittest.TestCase):
             self.assertFalse(reset_database(persist_dir=db_dir, force=True))
             self.assertFalse(restore_database(Path(d) / "some_backup", persist_dir=db_dir))
 
+    def test_mismatched_lease_directory_fails_closed(self):
+        """A lease stored at this database's lease path must match that database."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            db_dir = Path(d) / "db"
+            db_dir.mkdir(parents=True, exist_ok=True)
+            lease_path = get_lease_path(db_dir)
+
+            import os
+            lease_data = {
+                "pid": os.getpid(),
+                "hostname": socket.gethostname(),
+                "started_at": "2026-08-30T10:00:00Z",
+                "persist_dir": str(Path(d) / "different-db"),
+            }
+            lease_path.write_text(json.dumps(lease_data), encoding="utf-8")
+
+            self.assertTrue(is_service_active(db_dir))
+            self.assertIsNone(backup_database(persist_dir=db_dir))
+
     def test_stale_local_lease_handling(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             db_dir = Path(d) / "db"

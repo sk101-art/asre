@@ -338,9 +338,19 @@ def search_historical_incidents(
     )
 
 
+def main() -> None:
+    """Initialize Phase 2 completely before accepting MCP requests."""
+    try:
+        # Fail startup if the model, Chroma store, worker, or lease cannot initialize.
+        get_worker_manager()
+        mcp.run(
+            transport=os.getenv("PHASE2_MCP_TRANSPORT", "http"),
+            host=os.getenv("PHASE2_MCP_HOST", "127.0.0.1"),
+            port=int(os.getenv("PHASE2_MCP_PORT", "8000")),
+        )
+    finally:
+        shutdown_worker()
+
+
 if __name__ == "__main__":
-    mcp.run(
-        transport=os.getenv("PHASE2_MCP_TRANSPORT", "http"),
-        host=os.getenv("PHASE2_MCP_HOST", "127.0.0.1"),
-        port=int(os.getenv("PHASE2_MCP_PORT", "8000")),
-    )
+    main()
